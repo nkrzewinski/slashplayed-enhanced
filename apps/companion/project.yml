@@ -46,7 +46,9 @@ targets:
         # the defaults, which win over this.
         SUFeedURL: $(SP_SPARKLE_FEED_URL)
         SUPublicEDKey: $(SP_SPARKLE_PUBLIC_KEY)
-        SUEnableAutomaticChecks: true
+        # Off in this fork: the feed is upstream Slashplayed's, and its update would replace this build
+        # with upstream's companion. Help > Check for Updates still asks it.
+        SUEnableAutomaticChecks: false
         SUAutomaticallyUpdate: false
     settings:
       base:
@@ -55,7 +57,7 @@ targets:
         # (the team, the bundle ID prefix, each device's install record) are apart from an upstream
         # companion's on the same Mac, and the two can keep different apps on one device.
         PRODUCT_BUNDLE_IDENTIFIER: com.strawdynamics.slashplayed.companion.enhanced
-        MARKETING_VERSION: "1.4.0"
+        MARKETING_VERSION: "1.11.0"
         CURRENT_PROJECT_VERSION: "1"
         # ../client/icons/AppIcon.icon (sources above).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -137,7 +139,6 @@ targets:
       - Sources/ClientBuild.swift
       - Sources/DeveloperDiskImage.swift
       - Sources/Device.swift
-      - Sources/DeviceIdentity.swift
       - Sources/DeviceLogs.swift
       - Sources/Diagnostics.swift
       - Sources/Flavor.swift
@@ -147,19 +148,18 @@ targets:
       - Sources/SetupStatus.swift
       - Sources/Shell.swift
       - Sources/Signing.swift
-      - Sources/SlashplayedCertificate.swift
       - Sources/TokenRelay.swift
       - Sources/UpdateGate.swift
       - Sources/USBLink.swift
-      # The launcher's CDN client, bind check, and assembly (Foundation only), tested against BlizzardCDN,
-      # BindCheck, and ClientAssembly; and its signer (spsign.m, with zsign through spzsign.cpp), whose
-      # signatures codesign reads.
-      - ../client/spassemble.m
+      # The launcher's CDN client and bind check (Foundation only), tested against BlizzardCDN and BindCheck,
+      # and its addon manager.
+      - ../client/spaddons.m
       - ../client/spbind.m
       - ../client/spcdn.m
-      - ../client/spaddons.m
-      - ../client/spsign.m
-      - ../client/spzsign.cpp
+      # spguest's own check of a client file, which spcdn.m's sp_slice_problem runs (the loader itself, and
+      # its thread-local trampoline it links, are guesttest's to run).
+      - ../client/spguest.c
+      - ../client/spguest_tlv.S
       - path: ../client/flavors.plist
         buildPhase: resources
     settings:
@@ -167,11 +167,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.strawdynamics.slashplayed.companion.tests
         SWIFT_OBJC_BRIDGING_HEADER: Tests/SPCompanionTests-Bridging-Header.h
         CLANG_ENABLE_OBJC_ARC: YES
-        # zsign and OpenSSL for the Mac, built from source by scripts/build-zsign.sh macos (test.sh checks).
-        SP_ZSIGN_DIR: $(SRCROOT)/../../work/zsign
-        HEADER_SEARCH_PATHS: $(SP_ZSIGN_DIR)/src/zsign/src $(SP_ZSIGN_DIR)/src/zsign/src/common $(SP_ZSIGN_DIR)/macos/openssl/include
-        CLANG_CXX_LANGUAGE_STANDARD: c++11
-        OTHER_LDFLAGS: -lz -lc++ -framework Security $(SP_ZSIGN_DIR)/macos/libzsign.a $(SP_ZSIGN_DIR)/macos/openssl/lib/libcrypto.a
+        OTHER_LDFLAGS: -lz
         SWIFT_VERSION: "5.0"
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

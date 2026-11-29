@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds idevice's C library (https://github.com/jkcoxson/idevice, MIT) from source at a pinned release,
 # for the on-device JIT helper (apps/client/helper): the RemotePairing tunnel through LocalDevVPN,
-# debugserver over RSD, and mounting the developer disk image. Never a prebuilt archive.
+# debugserver over RSD, mounting the developer disk image, and installing provisioning profiles. Never a prebuilt archive.
 #
 #   scripts/build-idevice.sh [ios|xros]...     (default: both)
 #
@@ -24,8 +24,10 @@
 #   archive's load commands as a platform it wasn't built for.
 # - Only the features each use needs. The helper: tunnel_tcp_stack (RemotePairing tunnel, RSD, the
 #   userspace TCP stack), debug_proxy (debugserver), cryptexd (the DDI cryptex install and its TSS
-#   personalization) and mobile_image_mounter (checking for an image mounted the pre-26.4 way). The
-#   companion: usbmuxd (the device and its lockdown pair record, held in memory, never logged) and
+#   personalization), mobile_image_mounter (checking for an image mounted the pre-26.4 way) and
+#   misagent (installing the app's renewed provisioning profiles, so the device keeps itself signed),
+#   and core_device (CoreDevice's app service: the relaunch to the start screen when a game exits).
+#   The companion: usbmuxd (the device and its lockdown pair record, held in memory, never logged) and
 #   remote_pairing (pairing through remotepairingdeviced's lockdown service).
 # - rustls with the pure-Rust rustcrypto provider, not the crate's default aws-lc: nothing on the
 #   helper's path opens a TLS session (the RemotePairing tunnel encrypts on its own, RSD services skip
@@ -44,7 +46,7 @@ COMMIT=d32c8189c51c2789496b0768039419c3705498c3
 REPO=https://github.com/jkcoxson/idevice
 TOOLCHAIN=1.99.0
 TLS=${SP_IDEVICE_TLS:-rustcrypto}
-DEVICE_FEATURES="tunnel_tcp_stack debug_proxy cryptexd mobile_image_mounter $TLS"
+DEVICE_FEATURES="tunnel_tcp_stack debug_proxy cryptexd mobile_image_mounter misagent core_device $TLS"
 MAC_FEATURES="usbmuxd remote_pairing $TLS"
 OUT=$ROOT/work/idevice
 PLATFORMS=${*:-ios xros macos}
@@ -96,11 +98,15 @@ git -C "$OUT/src" -c advice.detachedHead=false checkout --quiet --force "$COMMIT
 # BUILD.txt keeps the lines of platforms this run doesn't rebuild.
 # Panic messages carry source paths: map the ones on this machine (the cargo registry, the toolchain, the
 # clone) to fixed names, so nothing built from this names anyone's home directory.
+# CARGO_ENCODED_RUSTFLAGS, not RUSTFLAGS: cargo splits RUSTFLAGS on spaces, so a checkout (or home) path
+# with a space in it ("/Volumes/SSK SSD/...") broke each flag in two. The encoded form separates flags
+# with 0x1f, so a path goes through whole (and cargo prefers it to any RUSTFLAGS in the environment).
 CARGO_DIR=${CARGO_HOME:-$HOME/.cargo}
 SYSROOT=$(rustup run "$TOOLCHAIN" rustc --print sysroot)
-# Cargo splits RUSTFLAGS on spaces, including spaces inside a source or toolchain path. Its encoded
-# form keeps each remap intact when a checkout lives in a folder such as "Slashplayed fork".
-export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$CARGO_DIR/registry/src=/cargo"$'\x1f'"--remap-path-prefix=$CARGO_DIR/git/checkouts=/cargo-git"$'\x1f'"--remap-path-prefix=$SYSROOT=/rustc"$'\x1f'"--remap-path-prefix=$OUT/src=/idevice"
+remaps=("--remap-path-prefix=$CARGO_DIR/registry/src=/cargo" "--remap-path-prefix=$CARGO_DIR/git/checkouts=/cargo-git"
+  "--remap-path-prefix=$SYSROOT=/rustc" "--remap-path-prefix=$OUT/src=/idevice")
+CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\037'; echo "${remaps[*]}")
+export CARGO_ENCODED_RUSTFLAGS
 rm -f "$OUT/BUILD.txt.tmp"
 kept=""
 if [ -f "$OUT/BUILD.txt" ]; then

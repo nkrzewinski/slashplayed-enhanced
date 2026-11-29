@@ -1,57 +1,53 @@
-// The app's main executable when it holds several flavors (apps/client/build.sh). visionOS won't
-// exec or spawn another executable, and dyld won't dlopen an MH_EXECUTE, so each flavor's client is
-// bundled as wow-<flavor> with its header retyped MH_BUNDLE. This picks one, tells the libSystem shim
-// which Documents/ folder is its install root ($SP_SYSTEM_FLAVOR), gets the on-device JIT helper attached
-// (spjit.m; on failure the scene says why and the client isn't loaded), dlopens the client (dyld loads its
-// shims and runs its initializers, which includes the debugger prepare stop the helper services) and calls
-// its LC_MAIN entry point.
+// The device app's main executable. Each game's client is its unchanged arm64 slice in the app's data
+// container, Library/spgames/wow-<flavor> (an MH_EXECUTE, unsigned: the Mac companion copies it there, with
+// its build's stamp spbuild-<flavor>, its .build.info row spbuildinfo-<flavor>, and spsource-<flavor>, the
+// one word for where it came from; or the device fetches it, sppatch.m). The launcher picks a game, tells the
+// libSystem shim which Documents/ folder is its install root ($SP_SYSTEM_FLAVOR), gets the on-device JIT
+// helper attached (spjit.m; on failure the scene says why and the client isn't loaded), and loads the client
+// with spguest, its own loader (spguestlaunch.m, spguest.c): visionOS won't exec or spawn another
+// executable, and dyld won't dlopen an MH_EXECUTE. Nothing signs the client, so updating or installing a game
+// on the device needs no signing identity, and a game patch never means a new app.
 // The flavor is $SP_LAUNCH_FLAVOR (the companion's Play and run.sh pass it), else the one picked on the start
 // screen (spstart.m, every other launch, even with one game; its gear opens the app's Settings, which show
-// each game's build, sp_game_build, and reset its settings, sp_game_reset), else the
-// last one run, else the first bundled. flavors.plist, in the app, has their names and order.
+// each game's build and where it came from, sp_game_build, and reset its settings, sp_game_reset), else the
+// last one run, else the first. flavors.plist, in the app, has their names and order: the start screen offers
+// every game it lists, the ones the device has nothing of as "Install <game>" (sp_games).
 // First it deletes the game files the Mac companion listed in Library/spdelete.txt (devicectl can't
 // delete): CASC index files a patch replaced, before the client opens the indexes, and archives no
 // ticked game uses. Then it writes the space left on the device to Library/spfree.txt, for the companion's
-// free space and its check that a copy fits (write_free_space). Before the start screen, a leftover
-// login.txt in any game's folder is deleted (splogin.m). Once the flavor is picked, on an iPhone the
-// game's render scale gets its first-run default (default_render_scale), a launch with no arguments gets
-// the last ones saved for the flavor, else Battle.net's (launch_arguments), the image's build stamp is logged against the game data's
-// (image_build), and the patch service is asked whether a newer build is out (sppatch.m: a screen says
-// so, and whether this Slashplayed can run it, from the new client's imports; then Play Anyway, or Update,
-// which makes and signs the new image on the device). That also picks the image: the bundled one, or one
-// an update on the device made in Library/spgames/ (sppatch.m says when). If dlopen refuses an updated one,
-// it's deleted and the bundled one loads. An update's .build.info row is written once its image has loaded.
-// An app built with no client images (build.sh's SP_NO_IMAGES=1, so it ships no Blizzard bytes) offers every
-// game in flavors.plist, those the device hasn't made an image of as "Install <game>" (sp_games); picking one
-// installs it with the update's chain before anything else per game (sppatch.m's sp_patch_install: it needs
-// the signing identity an update needs, and says so without one), and a game installed that way plays and
-// updates from Library/spgames as an updated game does, with no bundled image to fall back on.
-// Once the bundled image is the update's build or a later one (the companion installed it), the update is
-// deleted (retire_caught_up). Before the helper attaches, splogin.m decides how the game signs in
-// (the saved Battle.net sign-in, asked for once, or a token the companion relayed), and writes login.txt
-// just before the client loads. From then until the client's first frame, the scene shows a loading screen
-// (the AppKit shim's sp_uikit_loading).
-// Every start also takes a signing identity the companion pushed into the keychain, or forgets it when the
-// companion asks (spsign.m; the start screen's Settings forgets it at the tap), and logs whether there is one and until when it's valid, and
-// writes that to Library/spidentity.txt for the companion. An update's image whose signer no profile lists any
-// more is signed again with that identity, or left out of the start (library_signed).
-// $SP_ASSEMBLE_TEST=<flavor> is a test hook: it assembles a kept newer build's image (spassemble.m) and
-// logs it, and the launch ends there (assemble_test). $SP_SIGN_TEST=<path in the app's home> is another:
-// it signs a copy of that image with the device's identity and loads it (sign_test), and the launch ends.
+// free space and its check that a copy fits (write_free_space). It retires a Library/spgames file that isn't
+// a client spguest can load (an image an older Slashplayed assembled and signed there, an MH_BUNDLE, or a cut
+// short copy: sp_slice_retire, which also deletes what an older one's signing left beside it), and deletes the
+// signing identity an older one kept (forget_identity). Before the
+// start screen, a leftover login.txt in any game's folder is deleted (splogin.m). Once the flavor is picked: a
+// game with game data but no client (an upgrade, whose images were retired) gets its data's own build of the
+// client from Blizzard's CDN ("Getting <game> ready", sppatch.m), and one with neither is installed. On an
+// iPhone the game's render scale gets its first-run default (default_render_scale), a launch with no
+// arguments gets the last ones saved for the flavor, else Battle.net's (launch_arguments), the client's
+// build stamp is logged against the game data's (image_build), and the patch service is asked whether a
+// newer build is out (sppatch.m: a screen says so, and whether this Slashplayed can run it, from the new
+// client's imports; then Play Anyway, or Update, which puts the new build's slice in place). A kept newer
+// build's slice that the client has since caught up with is deleted (retire_caught_up). The private hooks
+// spguest needs are checked before the start screen (sp_guest_hooks_problem), so nothing is downloaded for a
+// load that can't work, and the file before the sign-in (sp_guest_preflight), so a launch that can't load
+// says why first. Before the helper attaches, splogin.m decides how the game signs in (the saved
+// Battle.net sign-in, asked for once, or a token the companion relayed), and writes login.txt just before the
+// client loads. From then until the client's first frame, the scene shows a loading screen (the AppKit
+// shim's sp_uikit_loading).
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <mach-o/dyld.h>
-#include <mach-o/ldsyms.h>
 #include <mach-o/loader.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <CommonCrypto/CommonDigest.h>
-#import "spassemble.h"
-#import "spcdn.h"  // sp_table_row, sp_build_info_for_image, sp_flavor_info
-#import "spaddons.h"
-#import "spsign.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#import <Security/Security.h>
+#import "spaddons.h"  // sp_addons_background, sp_addons_hold
+#import "spcdn.h"  // sp_table_row, sp_build_info_for_image, sp_flavor_info, sp_slice_retire
 
 static void say(NSString *s) {
     fprintf(stderr, "[sp:launch] %s\n", s.UTF8String);
@@ -59,18 +55,45 @@ static void say(NSString *s) {
 
 void sp_launch_say(NSString *s) { say(s); }  // spjit.m, sppair.m, and spvpn.m log through it
 NSString *sp_jit_attach(void (^pump)(double));  // spjit.m
+void sp_net_wait(void (^pump)(double), NSString *region);  // spvpn.m
+NSArray<NSDictionary *> *sp_jit_profiles(NSArray<NSData *> *install, void (^pump)(double), NSString **problem);  // spjit.m
+NSString *sp_apple_token_import(void);  // spapple.m
+NSString *sp_apple_token_describe(void);  // spapple.m
+NSString *sp_signer_record(void);  // spapple.m
+
+void sp_profiles_renew(void (^pump)(double));  // spapple.m
+
+// The profiles drill ($SP_PROFILES_DRILL, run.sh): before the helper attaches, installs every
+// Documents/spprofiles/*.mobileprovision through the helper's misagent (sp_jit_profiles), or with none there
+// only lists this app's profiles. (Renewing from Apple is sp_profiles_renew, every launch: SP_RENEW=now.)
+static NSString *profiles_drill(void (^pump)(double)) {
+    NSMutableArray<NSData *> *install = [NSMutableArray array];
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/spprofiles"];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) {
+        if (![name.pathExtension isEqual:@"mobileprovision"]) continue;
+        NSData *d = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:name]];
+        if (d) [install addObject:d];
+    }
+    say([NSString stringWithFormat:@"profiles drill: %lu to install", (unsigned long)install.count]);
+    NSString *problem = nil;
+    NSArray *mine = sp_jit_profiles(install, pump, &problem);
+    if (mine) say([NSString stringWithFormat:@"profiles drill: %lu of this app's on the device", (unsigned long)mine.count]);
+    return problem;
+}
 NSString *sp_device_noun(void);  // spjit.m
+NSString *sp_guest_hooks_problem(void);  // spguestlaunch.m
+NSString *sp_guest_preflight(NSString *path);  // spguestlaunch.m
+int sp_guest_main(NSString *path, int argc, char **argv, void (^detached)(void), NSString **problem);
 void sp_login_clear(NSArray<NSString *> *flavors);  // splogin.m
 NSMutableData *sp_login_prepare(BOOL token, void (^*pump)(double), NSString **problem);
 BOOL sp_login_write(NSString *flavor, NSMutableData *bytes);
+void sp_login_game_account(NSString *flavor, BOOL relayed);
 UIFont *sp_face(CGFloat size, UIFontTextStyle style, CGFloat maximum, UITraitCollection *traits);  // spstart.m
 NSString *sp_pick_flavor(NSArray<NSString *> *flavors, NSSet<NSString *> *installable, void (^*pump)(double));  // spstart.m
-NSString *sp_patch_check(NSString *flavor, NSString *bundled, NSDictionary<NSString *, NSString *> *bundledStamp, NSString *library,
-                         NSDictionary<NSString *, NSString *> *libraryStamp, NSDictionary<NSString *, NSString *> *choice,
-                         void (^*pump)(double));  // sppatch.m
-NSString *sp_patch_install(NSString *flavor, NSDictionary<NSString *, NSString *> *choice, BOOL back, void (^*pump)(double),
-                           NSString **problem);
-void sp_patch_refused(NSString *flavor, NSString *version, NSString *bundledVersion, void (^*pump)(double));
+NSDictionary<NSString *, NSString *> *sp_patch_check(NSString *flavor, NSString *image, NSDictionary<NSString *, NSString *> *stamp,
+                                                    NSDictionary<NSString *, NSString *> *choice, void (^*pump)(double));  // sppatch.m
+NSString *sp_patch_install(NSString *flavor, NSDictionary<NSString *, NSString *> *choice,
+                           NSDictionary<NSString *, NSString *> *_Nullable data, BOOL back, void (^*pump)(double), NSString **problem);
 
 // The app's flavors.plist (apps/client/flavors.plist: also scripts/flavor.sh's and the companion's), in
 // its order: each flavor's id, name, and Battle.net's arguments. Empty (logged) if it can't be read.
@@ -283,7 +306,7 @@ static NSDictionary<NSString *, NSString *> *build_info_row(NSString *path, NSSt
     return sp_table_row([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil], @"Product", product);
 }
 
-// ---- the region a game plays in (issue #34; spcdn.h says how it's decided)
+// ---- the region a game plays in (issues #34 and #132; spcdn.h says how it's decided)
 
 static NSString *home_path(NSString *relative) { return [NSHomeDirectory() stringByAppendingPathComponent:relative]; }
 
@@ -291,15 +314,34 @@ static NSString *read_text(NSString *path) {
     return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
 }
 
-static NSString *region_path(NSString *flavor) { return home_path([@"Library/spregion-" stringByAppendingString:flavor]); }
+// The region a person picked in Settings (one word; only sp_game_set_region writes it), and the Mac install's row
+// for the game (Product, Branch, Tags: the companion sends it at every Play, GameFiles.macRegion).
+static NSString *picked_path(NSString *flavor) { return home_path([@"Library/sppickedregion-" stringByAppendingString:flavor]); }
+static NSString *mac_region_path(NSString *flavor) { return home_path([@"Library/spmacregion-" stringByAppendingString:flavor]); }
 
-static NSString *bundled_image(NSString *flavor);
+static NSString *games_path(NSString *name, NSString *flavor) {
+    return home_path([NSString stringWithFormat:@"Library/spgames/%@%@", name, flavor]);
+}
 
-// The game's region and languages now (sp_game_region), and "Device" "1" when the device decides them (the app
-// has no image of the game, so the device made or makes its own), "0" when the Mac does. Reads the region file,
-// the update's kept row and stamp, the game data's .build.info, and the device's region and languages; logs
-// nothing. $SP_REGION_COUNTRY (an ISO country code) and $SP_REGION_LANGUAGES (BCP 47, comma-separated) stand in
-// for the device's, for tests (run.sh passes them): a test device's own region is the owner's.
+// The locales the client's build ships (spgames/spshipped-<flavor>, space-separated), as the last install or
+// Update on the device read them from its install manifest; nil when not known (the Mac copied the client).
+static NSString *shipped_path(NSString *flavor) { return games_path(@"spshipped-", flavor); }
+
+// Where the game's client came from (Library/spgames/spsource-<flavor>, one word): "mac" (the companion
+// copied it), "updated" or "installed" (the device fetched it: sppatch.m), or nil without one.
+static NSString *client_source(NSString *flavor) {
+    NSString *word = [read_text(games_path(@"spsource-", flavor)) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return word.length ? word : nil;
+}
+
+static NSDictionary<NSString *, NSString *> *data_build(NSString *flavor);
+
+// The game's region and languages now (sp_game_region): the pick, else the Mac's, else the device's region,
+// worked out here and never saved. A Mac game from before the companion sent spmacregion-<flavor> (an older
+// companion's Play) has the Mac's row in the game data's .build.info, when the Mac copied the client. Reads
+// those files and the device's region and languages; logs nothing. $SP_REGION_COUNTRY (an ISO country code) and
+// $SP_REGION_LANGUAGES (BCP 47, comma-separated) stand in for the device's, for tests (run.sh passes them): a
+// test device's own region is the owner's.
 NSArray<NSString *> *sp_device_languages(void) {  // sppatch.m too
     NSString *test = NSProcessInfo.processInfo.environment[@"SP_REGION_LANGUAGES"];
     return test.length ? [test componentsSeparatedByString:@","] : NSLocale.preferredLanguages;
@@ -308,55 +350,59 @@ NSArray<NSString *> *sp_device_languages(void) {  // sppatch.m too
 NSDictionary<NSString *, NSString *> *sp_game_region_now(NSString *flavor) {
     NSString *test = NSProcessInfo.processInfo.environment[@"SP_REGION_COUNTRY"];
     NSString *country = test.length ? test : [NSLocale.currentLocale objectForKey:NSLocaleCountryCode];
-    BOOL device = ![NSFileManager.defaultManager fileExistsAtPath:bundled_image(flavor)];
-    NSString *spgames = home_path(@"Library/spgames");
-    NSMutableDictionary *choice = [sp_game_region(
-        flavor_entry(flavor)[@"product"] ?: @"", device, read_text(region_path(flavor)),
-        read_text([spgames stringByAppendingPathComponent:[@"spbuildinfo-" stringByAppendingString:flavor]]),
-        read_text([(device ? spgames : NSBundle.mainBundle.bundlePath) stringByAppendingPathComponent:
-                   [@"spbuild-" stringByAppendingString:flavor]]),
-        read_text(home_path(@"Documents/.build.info")), country, sp_device_languages()) mutableCopy];
-    choice[@"Device"] = device ? @"1" : @"0";
-    return choice;
+    NSString *mac = read_text(mac_region_path(flavor));
+    if (!mac && [client_source(flavor) isEqual:@"mac"]) mac = read_text(home_path(@"Documents/.build.info"));
+    NSString *shipped = [read_text(shipped_path(flavor)) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return sp_game_region(flavor_entry(flavor)[@"product"] ?: @"", read_text(picked_path(flavor)), mac,
+                          shipped.length ? [shipped componentsSeparatedByString:@" "] : nil, country, sp_device_languages());
 }
 
-// Library/spregion-<flavor> from `choice` (sppatch.m's install and Update, and Settings). nil, or why not.
-NSString *sp_game_region_write(NSString *flavor, NSDictionary<NSString *, NSString *> *choice) {
-    NSString *product = flavor_entry(flavor)[@"product"];
-    if (!product.length) return @"the app doesn't know the game's product";
-    NSError *e = nil;
-    if (![sp_region_file(product, choice) writeToFile:region_path(flavor) atomically:YES encoding:NSUTF8StringEncoding error:&e])
-        return [NSString stringWithFormat:@"couldn't write Library/spregion-%@ (%@ %ld)", flavor, e.domain, (long)e.code];
-    return nil;
+// spgames/spshipped-<flavor> from the tag names of the build's install manifest (sppatch.m's install and Update),
+// its locales only, so a region picked later gets a language the build has (Classic's have no itIT).
+void sp_game_shipped_write(NSString *flavor, NSArray<NSString *> *tags) {
+    NSMutableArray<NSString *> *locales = [NSMutableArray array];
+    for (NSString *t in tags)
+        if ([t rangeOfString:@"^[a-z]{2}[A-Z]{2}$" options:NSRegularExpressionSearch].location != NSNotFound) [locales addObject:t];
+    [NSFileManager.defaultManager createDirectoryAtPath:home_path(@"Library/spgames") withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![[[locales componentsJoinedByString:@" "] stringByAppendingString:@"\n"] writeToFile:shipped_path(flavor) atomically:YES
+                                                                                   encoding:NSUTF8StringEncoding error:nil])
+        say([NSString stringWithFormat:@"region: couldn't write Library/spgames/spshipped-%@", flavor]);
 }
 
-// Settings' Region for a game the device decides it for: the region file now has `region`, with the
-// device's languages for it that the build ships (as far as the last install or Update read them). The next
-// start does the rest (region_sync, game_region, build_info_for_image), and so does every start after, so
-// nothing written before puts the old region back. A line for the log.
+// The region line diagnostics carry: "region: forever plays in eu (Europe, picked on device), text deDE, speech deDE".
+static NSString *region_line(NSString *flavor, NSDictionary<NSString *, NSString *> *choice) {
+    return [NSString stringWithFormat:@"region: %@ plays in %@ (%@, %@), text %@, speech %@%@", flavor, choice[@"Region"],
+                                      sp_region_name(choice[@"Region"]), sp_region_source_name(choice[@"Source"]), choice[@"Text"],
+                                      choice[@"Speech"], choice[@"Mac"] && ![choice[@"Mac"] isEqual:choice[@"Region"]]
+                                          ? [NSString stringWithFormat:@"; the Mac's is %@", choice[@"Mac"]] : @""];
+}
+
+// Settings' Region: `region` saved as the pick (Library/sppickedregion-<flavor>), or with "" the pick deleted, so
+// the game follows the Mac (or the device's region) again. The next start does the rest (region_sync,
+// game_region, build_info_for_image), and so does every start after. A line for the log.
 NSString *sp_game_set_region(NSString *flavor, NSString *region) {
+    NSDictionary<NSString *, NSString *> *was = sp_game_region_now(flavor);
+    NSError *e = nil;
+    if (!region.length) {
+        [NSFileManager.defaultManager removeItemAtPath:picked_path(flavor) error:nil];
+    } else if (![sp_regions() containsObject:region]) {
+        return [NSString stringWithFormat:@"region %@: %@ isn't a region", flavor, region];
+    } else if (![[region stringByAppendingString:@"\n"] writeToFile:picked_path(flavor) atomically:YES encoding:NSUTF8StringEncoding error:&e]) {
+        return [NSString stringWithFormat:@"region %@: couldn't write Library/sppickedregion-%@ (%@ %ld)", flavor, flavor, e.domain, (long)e.code];
+    }
     NSDictionary<NSString *, NSString *> *now = sp_game_region_now(flavor);
-    if (![now[@"Device"] isEqual:@"1"]) return [NSString stringWithFormat:@"region %@: the Mac decides it (Battle.net)", flavor];
-    if (![sp_regions() containsObject:region]) return [NSString stringWithFormat:@"region %@: %@ isn't a region", flavor, region];
-    NSArray<NSString *> *shipped = now[@"Shipped"].length ? [now[@"Shipped"] componentsSeparatedByString:@" "] : nil;
-    NSString *text = [region isEqual:now[@"Region"]] ? now[@"Text"] : sp_region_locale(region, sp_device_languages(), shipped);
-    NSMutableDictionary *choice = [@{@"Region": region, @"Text": text, @"Speech": text} mutableCopy];
-    if (shipped) choice[@"Shipped"] = now[@"Shipped"];
-    NSString *problem = sp_game_region_write(flavor, choice);
-    return problem ? [NSString stringWithFormat:@"region %@: %@", flavor, problem]
-                   : [NSString stringWithFormat:@"region %@ (Settings): %@ (%@), text %@, speech %@; was %@ from %@", flavor, region,
-                                                sp_region_name(region), text, text, now[@"Region"], now[@"Source"]];
+    return [NSString stringWithFormat:@"region %@ (Settings): %@ (%@, %@), text %@; was %@ (%@)", flavor, now[@"Region"],
+                                      sp_region_name(now[@"Region"]), sp_region_source_name(now[@"Source"]), now[@"Text"],
+                                      was[@"Region"], sp_region_source_name(was[@"Source"])];
 }
 
-// For a game whose region the device decides, from its region file: the row kept beside its Library/spgames
-// image (its Branch and Tags) and the image's stamp (its Branch) in that region, if a Settings change since the
-// last start left them in another. Nothing decides the region from them any more, but they say it, and the
-// companion pulls the stamps. Before the image is chosen, so the patch check, the load, and the start-time
+// The row kept beside the game's Library/spgames image (its Branch and Tags) and the image's stamp (its Branch)
+// in the game's region, if a pick, a Mac's Play, or an Update since the last start left them in another. Nothing
+// decides the region from them, but they say it, and the companion pulls the stamps. Before the image is chosen, so the patch check, the load, and the start-time
 // .build.info rewrite (build_info_for_image) all see one region. region: lines.
 static void region_sync(NSString *flavor, NSDictionary<NSString *, NSString *> *choice) {
-    if (![choice[@"Device"] isEqual:@"1"] || ![choice[@"Source"] isEqual:@"chosen"]) return;
     NSString *product = flavor_entry(flavor)[@"product"], *spgames = home_path(@"Library/spgames");
-    NSString *tags = sp_region_tags(choice[@"Region"], choice[@"Text"], choice[@"Speech"]);
+    NSString *tags = choice[@"Tags"];
     for (NSArray *file in @[@[@"spbuildinfo-", @{@"Branch": choice[@"Region"], @"Tags": tags}],
                             @[@"spbuild-", @{@"Branch": choice[@"Region"]}]]) {
         NSString *path = [spgames stringByAppendingPathComponent:[file[0] stringByAppendingString:flavor]];
@@ -376,13 +422,17 @@ static void region_sync(NSString *flavor, NSDictionary<NSString *, NSString *> *
 // same way. A Config.wtf without them is easy to come by: the one the launcher makes itself for a game's first
 // launch (the render scale and the intro, below), one Reset Game Settings deleted, or those blanks. So every
 // launch adds any that are missing and replaces any that are "", from the game's region (`choice`). A value
-// already set stays (a person's own choice in the game, or the game's), except that a game whose region the
-// device decides and that Settings moved to another region gets all three replaced.
+// already set stays (a person's own choice in the game, or the game's), except that a portal that isn't the
+// game's region gets all three replaced: a game whose region the device decides and that Settings moved, or a
+// Mac game whose row says another region than Config.wtf. That one is the Mac's Battle.net moving it, or an
+// older companion's first Config.wtf, which said "us" whatever the Mac's region, so a game copied from a Mac in
+// Europe signed in to the Americas, where the account may have no game (likely issue #94's "no active
+// account"). Not a Mac game whose row and stamp say no region ("default"): nothing says the portal is wrong.
 static void game_region(NSString *flavor, NSDictionary<NSString *, NSString *> *choice) {
     NSString *wtf = home_path([NSString stringWithFormat:@"Documents/_%@_/WTF", flavor]);
     NSString *config = [wtf stringByAppendingPathComponent:@"Config.wtf"];
     NSArray<NSString *> *set = nil;
-    NSString *text = sp_config_with_region(read_text(config), choice, [choice[@"Device"] isEqual:@"1"], &set);
+    NSString *text = sp_config_with_region(read_text(config), choice, &set);
     if (!set.count) return;
     [NSFileManager.defaultManager createDirectoryAtPath:wtf withIntermediateDirectories:YES attributes:nil error:nil];
     if (![text writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:nil])
@@ -401,18 +451,25 @@ static NSDictionary<NSString *, NSString *> *stamp_beside(NSString *image, NSStr
     return stamp[@"Build Key"].length ? stamp : nil;
 }
 
-// The two images a game can start: the bundled one, and the one an update on the device made (sppatch.m).
-static NSString *bundled_image(NSString *flavor) {
-    return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:[@"wow-" stringByAppendingString:flavor]];
+// The game's client: its unchanged slice, which spguest loads (spguestlaunch.m).
+static NSString *library_image(NSString *flavor) { return games_path(@"wow-", flavor); }
+
+// The client and its stamp, when both are there: the stamp is written last (the companion's copy and
+// sppatch.m's update), so a client with one is whole. nil otherwise.
+static NSDictionary<NSString *, NSString *> *client_build(NSString *flavor) {
+    NSString *image = library_image(flavor);
+    return [NSFileManager.defaultManager fileExistsAtPath:image] ? stamp_beside(image, flavor) : nil;
 }
 
-static NSString *library_image(NSString *flavor) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:[@"Library/spgames/wow-" stringByAppendingString:flavor]];
+// The game data's .build.info row for the game (the Mac's copy of it, or an earlier install's), when it names
+// a build: what a game with data and no client gets its client for (sppatch.m's sp_patch_install).
+static NSDictionary<NSString *, NSString *> *data_build(NSString *flavor) {
+    NSDictionary<NSString *, NSString *> *row = build_info_row(home_path(@"Documents/.build.info"), flavor_entry(flavor)[@"product"]);
+    return row[@"Build Key"].length && row[@"CDN Key"].length ? row : nil;
 }
 
-// The build the client image is: its stamp, spbuild-<flavor> beside wow-<flavor> (apps/client/build.sh and
-// the companion's ClientAssembly.Stamp write it: a one-row table shaped like .build.info). It travels with
-// the image, so one an on-device update puts in Library/ has its own. Logged against the game data's
+// The build the client is: its stamp, spbuild-<flavor> beside wow-<flavor> (the companion's
+// ClientAssembly.Stamp, seed-client.sh, and sppatch.m write it: a one-row table shaped like .build.info). Logged against the game data's
 // (Documents/.build.info), since the two can disagree today: a new image with the old data, or the
 // reverse, after a patch reached one but not the other. Versions only. nil without a stamp.
 static NSDictionary<NSString *, NSString *> *image_build(NSString *image, NSString *flavor) {
@@ -435,42 +492,19 @@ static NSDictionary<NSString *, NSString *> *image_build(NSString *image, NSStri
     return stamp;
 }
 
-// The platform and minimum OS a client image assembled here gets (spassemble.m): the launcher's own
-// LC_BUILD_VERSION's. build-launcher.sh compiles it for scripts/platform.sh's target, the one vtool is given
-// on the Mac.
-void sp_launch_build_version(uint32_t *platform, uint32_t *minOS) {
-    *platform = *minOS = 0;
-    const struct load_command *lc = (const void *)(&_mh_execute_header + 1);
-    for (uint32_t i = 0; i < _mh_execute_header.ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize))
-        if (lc->cmd == LC_BUILD_VERSION) {
-            *platform = ((const struct build_version_command *)lc)->platform;
-            *minOS = ((const struct build_version_command *)lc)->minos;
-        }
-}
-
-// The image an update on the device made (sppatch.m: Library/spgames/wow-<flavor>, its stamp
-// spgames/spbuild-<flavor> beside it, written last) and its build; nil unless both are there.
-static NSDictionary<NSString *, NSString *> *updated_build(NSString *image, NSString *flavor) {
-    if (![NSFileManager.defaultManager fileExistsAtPath:image]) return nil;
-    return stamp_beside(image, flavor);
-}
-
-// The game data's .build.info row for an image made on the device (Library/spgames/wow-<flavor>), once it
-// has loaded and before the client reads it: the row update kept beside it (spgames/spbuildinfo-<flavor>,
-// sppatch.m) when Documents/.build.info's isn't that build's. On the launch that made it, and on any later
-// one: one that made it may have stopped before the client loaded, and the game data may have been emptied
-// under it. Without the row, an install in an empty container streams with nothing naming its build, and the
-// client stops with #134, "Invalid schema … for Table StartupFiles" (issue #36). The bundled image's row is
-// the companion's, as it copied the game data. For a game whose region the device decides (`choice` from its
-// region file), the row is in that region too, and is written again when a Settings change left it in another,
-// so the old row's region doesn't come back. Versions only.
+// The game data's .build.info row for the client (Library/spgames/wow-<flavor>), just before spguest loads it:
+// the row kept beside it (spgames/spbuildinfo-<flavor>: sppatch.m's, or the companion's copy's) when
+// Documents/.build.info's isn't that build's. On every launch: one that put the client there may have stopped
+// before the client loaded, and the game data may have been emptied under it. Without the row, an install in
+// an empty container streams with nothing naming its build, and the client stops with #134, "Invalid schema …
+// for Table StartupFiles" (issue #36). For a game whose region the device decides (`choice` from its region
+// file), the row is in that region too, and is written again when a Settings change left it in another, so
+// the old row's region doesn't come back. Versions only.
 static void build_info_for_image(NSString *flavor, NSString *image, NSDictionary<NSString *, NSString *> *stamp,
                                  NSDictionary<NSString *, NSString *> *choice) {
     NSString *product = flavor_entry(flavor)[@"product"], *dir = image.stringByDeletingLastPathComponent;
     NSString *info = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/.build.info"], *why = nil;
-    NSDictionary<NSString *, NSString *> *region = nil;
-    if ([choice[@"Device"] isEqual:@"1"] && [choice[@"Source"] isEqual:@"chosen"])
-        region = @{@"Branch": choice[@"Region"], @"Tags": sp_region_tags(choice[@"Region"], choice[@"Text"], choice[@"Speech"])};
+    NSDictionary<NSString *, NSString *> *region = @{@"Branch": choice[@"Region"], @"Tags": choice[@"Tags"]};
     NSString *text = sp_build_info_for_image(
         [NSString stringWithContentsOfFile:info encoding:NSUTF8StringEncoding error:nil], product,
         [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:[@"spbuildinfo-" stringByAppendingString:flavor]]
@@ -486,97 +520,77 @@ static void build_info_for_image(NSString *flavor, NSString *image, NSDictionary
             : @"update: couldn't write .build.info");
 }
 
-// The bundled image catching up: the companion installs Blizzard's current build, so once the bundled image's
-// build equals or passes an update the device made (sp_update_caught_up), that update is deleted, and with it
-// a kept newer build's slice (Library/spslice/, sppatch.m) that the bundled image has caught up with too.
-// The launcher's own rule, not the companion's spdelete.txt (which only ever names game data): it holds
-// whatever put the newer bundled image there, and the companion's Play only follows it in the log. The
-// .build.info row stays: an update wrote its build's, which the bundled image's equals, or the companion
-// has since written the bundled image's. The patch drill ($SP_PATCH_DRILL, sppatch.m) keeps the slice: its
-// "newer" build is the bundled one, so its slice always counts as caught up, and every drill launch fetched
+// A newer build's slice the patch check kept (Library/spslice/, sppatch.m) once the client has caught up
+// with it (sp_update_caught_up: the same Build Key or version, or a later one), as after the companion
+// copied that build's client or a later one: it would only be fetched for nothing. The stamp first, so a
+// slice left behind is never taken for its build. The patch drill ($SP_PATCH_DRILL, sppatch.m) keeps it:
+// its "newer" build is the client's own, so it always counts as caught up, and every drill launch fetched
 // the same 45 MB again (the rc9 run). The next start without the drill retires it.
-static void retire_caught_up(NSString *flavor, NSDictionary<NSString *, NSString *> *bundledStamp) {
-    NSString *product = flavor_entry(flavor)[@"product"];
-    BOOL drill = NSProcessInfo.processInfo.environment[@"SP_PATCH_DRILL"].length > 0;
-    for (NSString *dir in drill ? @[@"Library/spgames"] : @[@"Library/spgames", @"Library/spslice"]) {
-        NSString *home = [NSHomeDirectory() stringByAppendingPathComponent:dir];
-        NSString *stamp = [home stringByAppendingPathComponent:[@"spbuild-" stringByAppendingString:flavor]];
-        NSDictionary<NSString *, NSString *> *kept = build_info_row(stamp, product);
-        if (!sp_update_caught_up(bundledStamp, kept)) continue;
-        NSString *file = [home stringByAppendingPathComponent:[dir hasSuffix:@"spgames"] ? [@"wow-" stringByAppendingString:flavor]
-                                                                                       : [flavor stringByAppendingString:@".arm64"]];
-        unsigned long long size = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil].fileSize;
-        // The stamp first, so a file left behind is never taken for its build; then the image's kept
-        // .build.info row (spgames only), which nothing reads without the stamp.
-        [NSFileManager.defaultManager removeItemAtPath:stamp error:nil];
-        [NSFileManager.defaultManager removeItemAtPath:file error:nil];
-        [NSFileManager.defaultManager removeItemAtPath:[home stringByAppendingPathComponent:[@"spbuildinfo-" stringByAppendingString:flavor]]
-                                                 error:nil];
-        say([NSString stringWithFormat:@"update: retired %@ %@ %@ (%.1f MB): the bundled image is %@", dir, product, kept[@"Version"],
-                                       size / 1e6, bundledStamp[@"Version"]]);
-    }
+static void retire_caught_up(NSString *flavor, NSDictionary<NSString *, NSString *> *stamp) {
+    if (NSProcessInfo.processInfo.environment[@"SP_PATCH_DRILL"].length) return;
+    NSString *product = flavor_entry(flavor)[@"product"], *home = home_path(@"Library/spslice");
+    NSString *keptStamp = [home stringByAppendingPathComponent:[@"spbuild-" stringByAppendingString:flavor]];
+    NSDictionary<NSString *, NSString *> *kept = build_info_row(keptStamp, product);
+    if (!sp_update_caught_up(stamp, kept)) return;
+    NSString *file = [home stringByAppendingPathComponent:[flavor stringByAppendingString:@".arm64"]];
+    unsigned long long size = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil].fileSize;
+    [NSFileManager.defaultManager removeItemAtPath:keptStamp error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:file error:nil];
+    say([NSString stringWithFormat:@"update: retired Library/spslice %@ %@ (%.1f MB): the client is %@", product, kept[@"Version"],
+                                   size / 1e6, stamp[@"Version"]]);
 }
 
-// An update's image is signed with the identity the device held when it was made, and dlopen refuses an image
-// whose signer no installed profile lists, as it does an ad hoc one (research/dlopentest, 5.3). That signer can
-// drop out of the profiles while the image stays: Xcode replaces a free team's certificate (A) and the app is
-// installed again with a profile that lists only the new one, or a regenerated profile no longer lists the
-// Slashplayed certificate (B). So before the image is chosen, its signer is looked for in the profiles the app
-// can see (sp_listed_certificates). Not there: it's signed again, in place, with the device's identity when a
-// profile lists that one (the companion sends the new identity at the same Play that installs the new
-// profile, and it's imported before this); otherwise this start loads the bundled image, and the update is
-// kept for a later start, when an identity that's listed can sign it again. Returns the stamp, or nil to leave
-// the update out. update: lines, never the certificate.
-static BOOL library_listed(NSString *library) {
-    return sp_certificates_listed(sp_image_certificates(library), sp_listed_certificates());
+// The signing identity Slashplayed 1.4 and earlier kept for Update Games on This Device (its keychain items,
+// under their own service, and what the companion pushed or the launcher wrote beside them), deleted at
+// every start where there is any: updates and installs on the device sign nothing now. Not Library/spidentity,
+// the small identity file login needs from the Mac. Names only in the log, never what they held. Kept for two
+// releases after 1.5, then removed with the files' names.
+// A credential's file overwritten with zeros, then deleted (CLAUDE.md: "zeroed and deleted"), as spsign.m did for
+// the pushed .p12 and its password. Whether there was one.
+static BOOL wipe(NSString *path) {
+    int fd = open(path.fileSystemRepresentation, O_WRONLY);
+    if (fd < 0) return NO;
+    struct stat st;
+    if (!fstat(fd, &st)) {
+        static const char zero[4096];
+        for (off_t o = 0; o < st.st_size; o += sizeof zero) pwrite(fd, zero, (size_t)MIN((off_t)sizeof zero, st.st_size - o), o);
+        fsync(fd);
+    }
+    close(fd);
+    unlink(path.fileSystemRepresentation);
+    return YES;
 }
 
-static NSDictionary<NSString *, NSString *> *library_signed(NSString *library, NSString *flavor,
-                                                             NSDictionary<NSString *, NSString *> *stamp) {
-    if (!stamp) return nil;
-    NSString *what = [NSString stringWithFormat:@"the Library/spgames image (%@ %@)", stamp[@"Product"], stamp[@"Version"]];
-    if (library_listed(library)) {
-        say([NSString stringWithFormat:@"update: %@ is signed with a certificate the app's profiles list", what]);
-        return stamp;
-    }
-    if (!sp_identity_usable()) {
-        say([NSString stringWithFormat:@"update: %@ is signed with a certificate no profile the app can see lists, and this device "
-                                       @"has no identity that one lists to sign it again: loading the bundled image, keeping the update",
-                                       what]);
-        return nil;
-    }
-    double t = CFAbsoluteTimeGetCurrent();
-    NSString *problem = nil;
-    if (!sp_sign_with_identity(library, library, &problem)) {
-        say([NSString stringWithFormat:@"update: %@ is signed with a certificate no profile lists, and signing it again failed (%@): "
-                                       @"loading the bundled image", what, problem]);
-        return nil;
-    }
-    say([NSString stringWithFormat:@"update: %@ was signed with a certificate no profile lists: signed again with this device's "
-                                   @"identity in %.3f s", what, CFAbsoluteTimeGetCurrent() - t]);
-    return stamp;
+static void forget_identity(void) {
+    NSMutableArray<NSString *> *gone = [NSMutableArray array];
+    OSStatus st = SecItemDelete((__bridge CFDictionaryRef) @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+                                                             (__bridge id)kSecAttrService: @"Slashplayed signing identity"});
+    if (st == errSecSuccess) [gone addObject:@"its keychain items"];
+    else if (st != errSecItemNotFound) say([NSString stringWithFormat:@"identity: the old signing identity's keychain items weren't deleted (OSStatus %d)", (int)st]);
+    // The .p12 and its password are zeroed first; the rest (the identity's description, the forget request, its
+    // profile) are no secret.
+    for (NSString *name in @[@"spidentity.p12", @"spidentity.pass"])
+        if (wipe(home_path([@"Library" stringByAppendingPathComponent:name]))) [gone addObject:[@"Library/" stringByAppendingString:name]];
+    for (NSString *name in @[@"spidentity.txt", @"spidentity.forget", @"spprofile.mobileprovision"])
+        if ([NSFileManager.defaultManager removeItemAtPath:home_path([@"Library" stringByAppendingPathComponent:name]) error:nil])
+            [gone addObject:[@"Library/" stringByAppendingString:name]];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"sp_identity_forgotten"];
+    if (gone.count)
+        say([NSString stringWithFormat:@"identity: deleted the signing identity an older Slashplayed kept for game updates (%@)",
+                                       [gone componentsJoinedByString:@", "]]);
 }
 
-// The build a game starts with, for the Settings sheet's Games section (spstart.m): the update the device
-// made (*updated YES) when the next start would load it by main's rules (retire_caught_up hasn't a bundled
-// image that caught up with it to retire it, and library_signed finds its signer listed, or an identity to
-// sign it again), else the bundled image's. nil without a stamp. Only reads: the start does the logging,
-// signing, and deleting. A newer build the patch check would offer isn't counted until it's made.
-NSDictionary<NSString *, NSString *> *sp_game_build(NSString *flavor, BOOL *updated) {
-    NSDictionary<NSString *, NSString *> *bundled = stamp_beside(bundled_image(flavor), flavor);
-    NSString *library = library_image(flavor);
-    NSDictionary<NSString *, NSString *> *update = updated_build(library, flavor);
-    *updated = update && !sp_update_caught_up(bundled, update) && (library_listed(library) || sp_identity_usable());
-    return *updated ? update : bundled;
+// The build a game starts with, for the Settings sheet's Games section (spsettings.swift): its client's stamp,
+// and *source where the client came from (client_source: "mac", "updated", "installed", or nil); nil
+// without a client. Only reads: the start does the retiring and fetching.
+NSDictionary<NSString *, NSString *> *sp_game_build(NSString *flavor, NSString **source) {
+    *source = client_source(flavor);
+    return client_build(flavor);
 }
 
-// For the Settings sheet too: whether the game has an image the next start would load, by the same rules,
-// so a game the app has no image of (built without them) reads as not installed until the device makes one.
-BOOL sp_game_has_image(NSString *flavor) {
-    if ([NSFileManager.defaultManager fileExistsAtPath:bundled_image(flavor)]) return YES;
-    NSString *library = library_image(flavor);
-    return updated_build(library, flavor) && (library_listed(library) || sp_identity_usable());
-}
+// For the start screen and the Settings sheet too: whether the device has the game, so it plays without an
+// install: its client, or game data whose client the next start gets for it (sp_patch_install).
+BOOL sp_game_has_image(NSString *flavor) { return client_build(flavor) || data_build(flavor); }
 
 // The Settings sheet's Reset Game Settings (spstart.m): deletes the game's WTF/Config.wtf (its graphics, sound,
 // and other settings) and its render scale's first-run marker, so the next start seeds both as on a first
@@ -598,62 +612,6 @@ NSString *sp_game_reset(NSString *flavor) {
     if (failed.count) return [NSString stringWithFormat:@"reset %@: couldn't delete %@", flavor, [failed componentsJoinedByString:@", "]];
     return [NSString stringWithFormat:@"reset %@ (Settings): deleted %@; WTF/Account kept", flavor,
                                       deleted.count ? [deleted componentsJoinedByString:@" and "] : @"nothing (already the defaults)"];
-}
-
-// The test hook $SP_ASSEMBLE_TEST=<flavor>: assembles the client image (spassemble.m) from the newer
-// build's slice the patch check kept (Library/spslice/<flavor>.arm64, sppatch.m) into tmp/wow-<flavor>,
-// logs it (assemble: lines: build, time, size, the image's SHA-256 to compare with the companion's for the
-// same slice, the retype's changes), and loads nothing: the launch ends there.
-static void assemble_test(NSString *flavor) {
-    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/spslice"];
-    NSString *slicePath = [dir stringByAppendingPathComponent:[flavor stringByAppendingString:@".arm64"]];
-    NSDictionary<NSString *, NSString *> *stamp =
-        build_info_row([dir stringByAppendingPathComponent:[@"spbuild-" stringByAppendingString:flavor]], flavor_entry(flavor)[@"product"]);
-    NSData *slice = [NSData dataWithContentsOfFile:slicePath options:NSDataReadingMappedIfSafe error:nil];
-    NSString *map = [NSString stringWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"rewrite-map.txt"]
-                                              encoding:NSUTF8StringEncoding error:nil];
-    if (!slice || !stamp) { say([NSString stringWithFormat:@"assemble: no kept slice for %@ (Library/spslice/)", flavor]); return; }
-    if (!map) { say(@"assemble: the app has no rewrite-map.txt"); return; }
-    uint32_t platform, minOS;
-    sp_launch_build_version(&platform, &minOS);
-    double t = CFAbsoluteTimeGetCurrent();
-    NSArray<NSString *> *changes = nil;
-    NSString *problem = nil;
-    NSData *image = sp_assemble(slice, map, platform, minOS, &changes, &problem);
-    double seconds = CFAbsoluteTimeGetCurrent() - t;
-    if (!image) { say([NSString stringWithFormat:@"assemble: %@ %@ refused: %@", stamp[@"Product"], stamp[@"Version"], problem]); return; }
-    NSString *out = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"wow-" stringByAppendingString:flavor]];
-    if (![image writeToFile:out atomically:YES]) { say([@"assemble: couldn't write " stringByAppendingString:out]); return; }
-    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(image.bytes, (CC_LONG)image.length, digest);
-    NSMutableString *hex = [NSMutableString string];
-    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
-    say([NSString stringWithFormat:@"assemble: %@ %@ from Library/spslice/%@.arm64 into tmp/wow-%@: %.1f MB in %.3f s, platform %u, "
-                                   @"minimum OS %u.%u, sha256 %@", stamp[@"Product"], stamp[@"Version"], flavor, flavor,
-                                   image.length / 1e6, seconds, platform, minOS >> 16, (minOS >> 8) & 0xFF, hex]);
-    for (NSString *c in changes) say([@"assemble: retype: " stringByAppendingString:c]);
-}
-
-// The test hook $SP_SIGN_TEST=<path in the app's home>: signs a copy of that image (a fixture of our own;
-// apps/client/push-identity.sh's comment says how it gets there) with the device's identity (spsign.m) into
-// tmp/, then dlopens it, and logs sign: lines (time, size, and dlopen's verdict). Nothing in it is called:
-// a fixture signed with a certificate the device doesn't trust is refused with an error, which is the point.
-static void sign_test(NSString *relative) {
-    NSString *source = [NSHomeDirectory() stringByAppendingPathComponent:relative];
-    NSString *dest = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                      [@"spsigned-" stringByAppendingString:relative.lastPathComponent]];
-    double t = CFAbsoluteTimeGetCurrent();
-    NSString *problem = nil;
-    BOOL ok = sp_sign_with_identity(source, dest, &problem);
-    double seconds = CFAbsoluteTimeGetCurrent() - t;
-    if (!ok) { say([NSString stringWithFormat:@"sign: %@ not signed: %@", relative, problem]); return; }
-    unsigned long long size = [NSFileManager.defaultManager attributesOfItemAtPath:dest error:nil].fileSize;
-    say([NSString stringWithFormat:@"sign: %@ signed into tmp/%@ in %.3f s, %.1f MB", relative, dest.lastPathComponent,
-                                   seconds, size / 1e6]);
-    t = CFAbsoluteTimeGetCurrent();
-    void *h = dlopen(dest.fileSystemRepresentation, RTLD_NOW);
-    say(h ? [NSString stringWithFormat:@"sign: dlopen loaded it in %.3f s", CFAbsoluteTimeGetCurrent() - t]
-          : [NSString stringWithFormat:@"sign: dlopen refused it: %s", dlerror()]);
 }
 
 // As Battle.net launches each flavor, less the launch credentials it adds (flavors.plist).
@@ -689,6 +647,20 @@ static void launch_arguments(NSString *flavor, int *argc, char ***argv) {
                                    (unsigned long)args.count]);
 }
 
+// Back to the start screen when the game quits: its Exit Game and Quit end with its main returning 0 (a
+// terminate: request it answers Cancel to, then its own shutdown: the iPhone, 2026-11-14), and a terminate: the
+// AppKit shim finishes itself calls exit(0) (spuikit.m's sp_terminate_now). Either marks the quit as wanted; a
+// failure (the client's own exit(1), a crash) doesn't, and just ends the app. The relaunch itself (spjit.m's
+// sp_relaunch: the helper launches the app again once this process has exited) waits for the exit handlers:
+// this one, registered before the client loads, runs after every one the client registered (atexit runs them
+// last in, first out), so its shutdown is done, and the libSystem shim's login.txt delete has run.
+void sp_relaunch(void);  // spjit.m
+static BOOL relaunch_wanted;
+void sp_relaunch_wanted(void) { relaunch_wanted = YES; }  // also spuikit.m's
+static void relaunch_at_exit(void) {
+    if (relaunch_wanted) sp_relaunch();
+}
+
 // Why the client can't be loaded, on the scene (the AppKit shim's sp_uikit_fail, which starts UIKit for it
 // on visionOS and doesn't return), and the launch ends there.
 __attribute__((noreturn)) static void fail_launch(NSString *problem) {
@@ -713,41 +685,37 @@ int main(int argc, char **argv) {
     if (!dlopen(sys.fileSystemRepresentation, RTLD_NOW)) say([NSString stringWithFormat:@"no console log: %s", dlerror()]);
     delete_listed();
     write_free_space();
-    NSString *forgot = sp_identity_forget_if_asked();
-    if (forgot) say(forgot);
-    NSString *imported = sp_identity_import();
-    if (imported) say(imported);
-    say(sp_identity_describe());
-    NSString *signTest = NSProcessInfo.processInfo.environment[@"SP_SIGN_TEST"];
-    if (signTest.length) {
-        sign_test(signTest);
-        return 0;
-    }
-    NSString *assemble = NSProcessInfo.processInfo.environment[@"SP_ASSEMBLE_TEST"];
-    if (assemble.length) {
-        assemble_test(assemble);
-        return 0;
-    }
+    forget_identity();
+    NSString *appleToken = sp_apple_token_import();
+    if (appleToken) say(appleToken);
+    say(sp_apple_token_describe());
+    say(sp_signer_record());
     NSString *dir = NSBundle.mainBundle.bundlePath;
-    // The games: the app's images (wow-<flavor>), or in an app built with none every game flavors.plist
-    // lists, the ones the device hasn't made an image of (Library/spgames) installable here (sp_games). In
-    // flavors.plist's order (the start screen's, and its first is the default).
-    NSMutableArray<NSString *> *bundledGames = [NSMutableArray array], *madeGames = [NSMutableArray array], *order = [NSMutableArray array];
-    for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil])
-        if ([f hasPrefix:@"wow-"]) [bundledGames addObject:[f substringFromIndex:4]];
+    // The games: every one flavors.plist lists, in its order (the start screen's, and its first is the
+    // default); the ones the device has nothing of read as installable (sp_games). A client in Library/spgames
+    // that spguest can't load (an image an older Slashplayed made there, or a copy cut short) is retired first,
+    // so the game reads as one to get ready, or to install.
+    NSMutableArray<NSString *> *madeGames = [NSMutableArray array], *order = [NSMutableArray array];
     for (NSDictionary *e in flavor_entries())
         if ([e[@"id"] isKindOfClass:NSString.class]) [order addObject:e[@"id"]];
-    // Made here, and loadable by the rules the start below applies (sp_game_has_image): one whose signer no
-    // profile lists, with no identity to sign it again, reads as installable, and its install says why not.
-    if (!bundledGames.count)
-        for (NSString *f in order)
-            if (sp_game_has_image(f)) [madeGames addObject:f];
+    for (NSString *f in order) {
+        NSString *retired = sp_slice_retire(home_path(@"Library/spgames"), f, flavor_entry(f)[@"product"] ?: f);
+        if (retired) say([@"update: " stringByAppendingString:retired]);
+        if (sp_game_has_image(f)) [madeGames addObject:f];
+    }
     NSSet<NSString *> *installable = nil;
-    NSArray<NSString *> *flavors = sp_games(order, bundledGames, madeGames, &installable);
-    if (!flavors.count) { say(@"no games: no wow-<flavor> in the bundle, and none in flavors.plist"); return 1; }
-    if (!bundledGames.count)
-        say([NSString stringWithFormat:@"no client images in the app: %lu games made on this device, %lu to install here",
-                                       (unsigned long)madeGames.count, (unsigned long)installable.count]);
+    NSArray<NSString *> *flavors = sp_games(order, madeGames, &installable);
+    if (!flavors.count) { say(@"no games: none in flavors.plist"); return 1; }
+    say([NSString stringWithFormat:@"games: %lu on this device, %lu to install here", (unsigned long)madeGames.count,
+                                   (unsigned long)installable.count]);
+    // Each game's region and where it came from, so a diagnostics export from the start screen alone says it
+    // (issue #132's had none). An older Slashplayed's saved region (Library/spregion-<flavor>, the device's guess
+    // as often as a pick) no longer decides anything: deleted.
+    for (NSString *f in order) {
+        if ([NSFileManager.defaultManager removeItemAtPath:home_path([@"Library/spregion-" stringByAppendingString:f]) error:nil])
+            say([NSString stringWithFormat:@"region: deleted an older Slashplayed's Library/spregion-%@", f]);
+        if ([madeGames containsObject:f]) say(region_line(f, sp_game_region_now(f)));
+    }
     // Before the start screen, which can wait a long time: a sign-in left in any game's folder shouldn't.
     sp_login_clear(flavors);
     void (^pump)(double) = ^(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, true); };
@@ -758,11 +726,19 @@ int main(int argc, char **argv) {
     void (^ui)(double) = sp_launch_uikit();
     if (ui) pump = ui;
 #endif
+    // The private hooks spguest needs (sp_guest_hooks_problem) before anything below can download a game for a
+    // load that would fail anyway: a new OS that took one away says so now.
+    NSString *hooks = sp_guest_hooks_problem();
+    if (hooks) fail_launch(hooks);
+    // The addons' check (spaddons.m), in the background while the start screen waits: a launch that names a
+    // game has no start screen to wait on, so it doesn't run then.
+    if (!NSProcessInfo.processInfo.environment[@"SP_LAUNCH_FLAVOR"].length) sp_addons_background(flavors);
     NSString *saved = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/splaunch-flavor"];
-    NSString *flavor, *bundled, *library, *path = nil;
-    NSDictionary<NSString *, NSString *> *bundledStamp, *libraryStamp;
-    // Until a game with an image to load is picked: a pick of one the device has to install (an app built
-    // without images) installs it first, and one that can't be installed goes back to the start screen
+    NSString *flavor, *library;
+    NSDictionary<NSString *, NSString *> *stamp;
+    BOOL installed = NO;
+    // Until a game with a client to load is picked: a pick of one with no client gets it first (its data's own
+    // build when it has game data, else the current build), and one that can't go back to the start screen
     // (after its screen says why), or, when the start screen didn't pick it, stops the launch with why.
     for (;;) {
         flavor = NSProcessInfo.processInfo.environment[@"SP_LAUNCH_FLAVOR"];
@@ -772,56 +748,53 @@ int main(int argc, char **argv) {
         flavor = [flavor stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (![flavors containsObject:flavor]) flavor = flavors[0];
         say([NSString stringWithFormat:@"flavors %@, running %@", [flavors componentsJoinedByString:@" "], flavor]);
-        // An app without this game's image (built without images) has only what the device made.
-        bundled = [NSFileManager.defaultManager fileExistsAtPath:bundled_image(flavor)] ? bundled_image(flavor) : nil;
         library = library_image(flavor);
-        bundledStamp = bundled ? image_build(bundled, flavor) : nil;
-        retire_caught_up(flavor, bundledStamp);
-        libraryStamp = library_signed(library, flavor, updated_build(library, flavor));
-        if (bundled || libraryStamp) break;
-        // Nothing to load: the device installs the game itself, from Blizzard's CDN, in the game's region (its
-        // region file, chosen in Settings or by an earlier install, else the device's region: sp_game_region).
+        stamp = client_build(flavor) ? image_build(library, flavor) : nil;
+        if (stamp) break;
+        // No client: the device gets it itself, from Blizzard's CDN. With game data (the Mac copied it, or an
+        // upgrade retired the image an older Slashplayed made), the data's own build; with none, the current build.
+        // Either in the game's region (the pick, else the Mac's, else the device's region: sp_game_region).
         NSString *problem = nil;
-        path = sp_patch_install(flavor, sp_game_region_now(flavor), picked, &pump, &problem);
+        NSDictionary<NSString *, NSString *> *data = data_build(flavor);
+        NSString *path = sp_patch_install(flavor, sp_game_region_now(flavor), data, picked, &pump, &problem);
         if (path) {
-            libraryStamp = image_build(path, flavor);
+            stamp = image_build(path, flavor);
+            installed = !data;  // the data's build may be an older one: the patch check still looks
             break;
         }
         if (!picked) fail_launch(problem);
         say(@"install: back to the start screen");
     }
+    // The game reads its AddOns from here on: an addon install or update still under way (Settings', or the
+    // check's) puts nothing more there.
+    sp_addons_hold();
     [flavor writeToFile:saved atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    // The game's region, once, for the rest of the start (an install just now wrote its region file).
+    retire_caught_up(flavor, stamp);
+    // The game's region, once, for the rest of the start (an install just now read what its build ships).
     NSDictionary<NSString *, NSString *> *choice = sp_game_region_now(flavor);
-    say([NSString stringWithFormat:@"region: %@ plays in %@ (%@), text %@, speech %@, from %@", flavor, choice[@"Region"],
-                                   sp_region_name(choice[@"Region"]), choice[@"Text"], choice[@"Speech"], choice[@"Source"]]);
+    say(region_line(flavor, choice));
     region_sync(flavor, choice);
     game_region(flavor, choice);
     default_render_scale(flavor);
     skip_intro(flavor);
     flavor_info(flavor);
     // The addons the app carries, into the game's folder before the client loads (sp_addons_place): SPMovie
-    // everywhere, SPHover on the headset, and SPTouchBars for Forever. The device's own copy, so a game it installed has them too.
+    // everywhere, SPHover on the headset, SPKeyboard on the iPad and iPhone, and SPTouchBars for Forever. The device's own copy, so a game it installed has them too.
     NSString *addons = nil;
     sp_addons_place([dir stringByAppendingPathComponent:@"addons"],
                     [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]],
                     flavor, TARGET_OS_VISION, &addons);
     say(addons);
-    // Download the optional bag addon once, directly from its publisher. The cached ZIP also repairs
-    // missing files offline, and a failed download never prevents starting the game.
-    sp_bagnon_place([NSHomeDirectory() stringByAppendingPathComponent:@"Library/spaddons"],
-                    [NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Documents/_%@_", flavor]],
-                    flavor, sp_cdn_session(pump, 8, nil), &addons);
-    say(addons);
     launch_arguments(flavor, &argc, &argv);
-    // Whether a newer build is out than the image's (sppatch.m), which also picks the image: the bundled one
-    // or the one an update on the device made, maybe just now (its .build.info row is written once it has
-    // loaded: build_info_for_image). Before the sign-in, so nobody signs in to then
-    // be told, and before the helper attaches. It never stops the launch. Not after an install just now:
-    // that image is the current build.
-    if (!path) {
-        path = sp_patch_check(flavor, bundled, bundledStamp, library, libraryStamp, choice, &pump);
-        if ([path isEqual:library]) libraryStamp = image_build(library, flavor);
+    // Whether a newer build is out than the client's (sppatch.m), and Update if the person wants it, which puts
+    // the new build's slice in place. Before the sign-in, so nobody signs in to then be told, and before the
+    // helper attaches. It never stops the launch. Not after an install just now: that's the build it wanted.
+    if (!installed) {
+        NSDictionary<NSString *, NSString *> *now = sp_patch_check(flavor, library, stamp, choice, &pump);
+        if (now != stamp && !now)
+            fail_launch([NSString stringWithFormat:@"%@ couldn't be updated on this %@, and the version it had went with it.\n\n"
+                                                   @"Open Slashplayed again to get it again.", sp_flavor_name(flavor), sp_device_noun()]);
+        if (now != stamp) stamp = image_build(library, flavor);
     }
     // A Battle.net launcher token the companion relayed (Play with My Mac's Battle.net) and the client
     // hasn't imported yet: just before the client loads, the AppKit shim imports it into net.battle and
@@ -834,15 +807,20 @@ int main(int argc, char **argv) {
 
     setenv("SP_SYSTEM_FLAVOR", [NSString stringWithFormat:@"_%@_", flavor].UTF8String, 1);
     NSString *appkit = [dir stringByAppendingPathComponent:@"Frameworks/libspAppKit.dylib"];
-    // Game data a copy left incomplete first, so nobody signs in to then be told. Then the sign-in, so the
-    // person isn't asked while the helper holds the debugger. Then the on-device JIT helper attaches before
-    // the client loads (spjit.m). If any can't, the scene says why (starting UIKit for it on visionOS) and
-    // the client isn't loaded: its prepare would fail.
-    NSString *problem = copy_unfinished();
+    // What spguest needs of the file (sp_guest_preflight; the hooks were checked at the start) first: a client
+    // the device can't load says so here, before anyone signs in, rather than after the helper's attach. Then game data a copy left incomplete, for the same reason. Then the
+    // sign-in, so the person isn't asked while the helper holds the debugger. Then the on-device JIT helper
+    // attaches before the client loads (spjit.m). If any can't, the scene says why (starting UIKit for it on
+    // visionOS) and the client isn't loaded: its prepare would fail.
+    NSString *problem = sp_guest_preflight(library);
+    if (!problem) problem = copy_unfinished();
     NSMutableData *login = problem ? nil : sp_login_prepare(token, &pump, &problem);
+    if (!problem && NSProcessInfo.processInfo.environment[@"SP_PROFILES_DRILL"].length) problem = profiles_drill(pump);
+    // The app's own profiles, renewed from Apple when they're near their end (spapple.m): after the sign-in and
+    // before the attach, since the helper installs them through the same tunnel. It never stops the launch.
+    if (!problem) sp_profiles_renew(pump);
     if (!problem) problem = sp_jit_attach(pump);
     if (problem) fail_launch(problem);
-    if (login) sp_login_write(flavor, login);  // on failure it says so; the token or the game's login screen is left
     // The loading screen (the AppKit shim's sploading.m), from here until the client's first frame, instead
     // of black: the game's name, then the data setup's progress or "Loading…". On visionOS it goes up when
     // the client brings UIKit up.
@@ -858,51 +836,32 @@ int main(int argc, char **argv) {
         if (import) import();
         else say([NSString stringWithFormat:@"login: can't import the relayed token: %s", dlerror()]);
     }
-    double t = CFAbsoluteTimeGetCurrent();
-    void *h = dlopen(path.fileSystemRepresentation, RTLD_NOW);
-    if (!h && [path isEqual:library]) {
-        // An updated image the system won't load (its signature, say): it's deleted, so the next start offers
-        // the update again, and the bundled image loads, with its own .build.info row left as it is. With no
-        // bundled image (a game installed on the device), the next start offers to install it again.
-        NSString *refused = @(dlerror() ?: "no reason");
-        say([NSString stringWithFormat:@"update: the updated image didn't load (%@): deleted, %@", refused,
-                                       bundled ? [NSString stringWithFormat:@"loading the bundled %@ instead", bundledStamp[@"Version"]]
-                                               : @"and the app has no image of the game to load instead"]);
-        [NSFileManager.defaultManager removeItemAtPath:[library.stringByDeletingLastPathComponent stringByAppendingPathComponent:
-                                                        [@"spbuild-" stringByAppendingString:flavor]] error:nil];
-        [NSFileManager.defaultManager removeItemAtPath:library error:nil];
-        [NSFileManager.defaultManager removeItemAtPath:[library.stringByDeletingLastPathComponent stringByAppendingPathComponent:
-                                                        [@"spbuildinfo-" stringByAppendingString:flavor]] error:nil];
-        if (!bundled)
-            fail_launch([NSString stringWithFormat:@"%@ %@, made on this %@, couldn't be loaded, so it's deleted.\n\nOpen "
-                                                   @"Slashplayed again to install it again.", sp_flavor_name(flavor),
-                                                   libraryStamp[@"Version"], sp_device_noun()]);
-        sp_patch_refused(flavor, libraryStamp[@"Version"], bundledStamp[@"Version"], &pump);
-        path = bundled;
-        t = CFAbsoluteTimeGetCurrent();
-        h = dlopen(path.fileSystemRepresentation, RTLD_NOW);
-    }
-    if (!h) { say([NSString stringWithFormat:@"dlopen: %s", dlerror()]); return 1; }
-    // No microphone: the app has no NSMicrophoneUsageDescription (voice chat can't work on the device), so a
-    // capture permission request would get the process killed. The AudioToolbox shim makes AVCaptureDevice
-    // answer "denied"; only now, with every image the client links initialized (spaudiotoolbox.m says why).
-    void (*no_mic)(void) = (void (*)(void))dlsym(h, "sp_audio_no_microphone");
-    if (no_mic) no_mic();
-    else say([NSString stringWithFormat:@"audio: can't refuse the microphone (%s): voice chat settings may stop the app", dlerror()]);
-    say([NSString stringWithFormat:@"update: loaded the %@ image (%.1f s, the prepare included)",
-                                   [path isEqual:library] ? @"updated (Library/spgames)" : @"bundled", CFAbsoluteTimeGetCurrent() - t]);
-    // The game data's row for the build that just loaded, before the client reads it.
-    // An Update just now may have settled the region file's languages against its build (sppatch.m): read again.
-    if ([path isEqual:library]) build_info_for_image(flavor, library, libraryStamp, sp_game_region_now(flavor));
-    // The client's header (an executable exports it), and from it the entry point.
-    const struct mach_header_64 *mh = dlsym(h, "_mh_execute_header");
-    if (!mh) { say(@"the client exports no __mh_execute_header"); return 1; }
-    const struct load_command *lc = (const void *)(mh + 1);
-    for (uint32_t c = 0; c < mh->ncmds; c++, lc = (const void *)((const char *)lc + lc->cmdsize))
-        if (lc->cmd == LC_MAIN) {
-            int (*client_main)(int, char **) = (void *)((const char *)mh + ((const struct entry_point_command *)lc)->entryoff);
-            return client_main(argc, argv);
-        }
-    say(@"the client has no LC_MAIN");
-    return 1;
+    // The WoW account to sign in to: Settings' choice for this game, over the Mac's that a relayed token just
+    // brought; with none, the Mac's, else none, so the game asks (splogin.m).
+    sp_login_game_account(flavor, token);
+    // The game data's row for the build about to load, before the client reads it. An Update just now may
+    // have read what its build ships (spshipped-<flavor>), which can change the languages: read again.
+    build_info_for_image(flavor, library, stamp, sp_game_region_now(flavor));
+    // Returns only if the client couldn't be loaded (or once its main returns): the reason is spguest's (an
+    // unresolved import, a bad opcode, a refused hook), and a file that turned out bad is deleted with its
+    // stamp, so the next Play or start gets it again.
+    atexit(relaunch_at_exit);
+    // Once the helper has prepared the client's code and detached, the last step that needs LocalDevVPN without
+    // cellular data, and before the client's own code runs: the game signs in to Battle.net seconds after, so
+    // it waits for the network a person may have turned off for LocalDevVPN (spvpn.m's sp_net_wait). login.txt only
+    // after that wait, which can be hours: a person who gives up on it and closes the app leaves the file behind
+    // (the libSystem shim's delete is set up by the client's first call). On failure sp_login_write says so; the
+    // token or the game's login screen is left.
+    NSString *region = choice[@"Region"];
+    int status = sp_guest_main(library, argc, argv, ^{
+        sp_net_wait(pump, region);
+        if (login) sp_login_write(flavor, login);
+    }, &problem);
+    // A load that failed before the wait never wrote the sign-in: its bytes are zeroed here instead.
+    if (login) [login resetBytesInRange:NSMakeRange(0, login.length)];
+    if (problem)
+        fail_launch([NSString stringWithFormat:@"%@ %@ couldn't be loaded on this %@: %@.", sp_flavor_name(flavor), stamp[@"Version"],
+                                               sp_device_noun(), problem]);
+    if (status == 0) sp_relaunch_wanted();
+    return status;
 }

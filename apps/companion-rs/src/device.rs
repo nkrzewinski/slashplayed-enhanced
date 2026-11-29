@@ -14,7 +14,9 @@ use idevice::{
     afc::{AfcClient, opcode::AfcFopenMode},
     amfi::AmfiClient,
     house_arrest::HouseArrestClient,
+    installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
+    misagent::MisagentClient,
     provider::UsbmuxdProvider,
     remote_pairing::{RemotePairingLockdownService, RpPairingFile},
     usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection, UsbmuxdDevice},
@@ -22,13 +24,14 @@ use idevice::{
 use rootcause::prelude::*;
 use zeroize::Zeroizing;
 
-use crate::say;
+use crate::flow::{DeviceInfo, Event, Frontend, Wait};
 
 /// The name this computer's pairings go by on the device (Settings > Developer lists the RemotePairing one).
 pub const HOST_NAME: &str = "Slashplayed+";
 /// Where the launcher finds its RemotePairing record (Pairing.devicePath).
 pub const PAIRING_PATH: &str = "Library/sppairing.plist";
 
+#[derive(Clone)]
 pub struct Device {
     pub usb: UsbmuxdDevice,
     pub name: String,
@@ -37,6 +40,10 @@ pub struct Device {
 }
 
 impl Device {
+    pub fn info(&self) -> DeviceInfo {
+        DeviceInfo { udid: self.usb.udid.clone(), name: self.name.clone(), class: self.class.clone(), os: self.os.clone() }
+    }
+
     pub fn provider(&self) -> UsbmuxdProvider {
         self.usb.to_provider(UsbmuxdAddr::default(), HOST_NAME)
     }
@@ -76,36 +83,6 @@ pub async fn list() -> Result<Vec<Device>, Report> {
     Ok(out)
 }
 
-/// The device to set up: the one named, else the only one.
-pub async fn pick(udid: Option<&str>) -> Result<Device, Report> {
-    let mut devices = list().await?;
-    let d = match udid {
-        Some(u) => devices
-            .into_iter()
-            .find(|d| d.usb.udid == u)
-            .ok_or_else(|| report!("no device {u} on USB: plug it in with its cable and unlock it"))?,
-        None => match devices.len() {
-            0 => bail!("no iPhone or iPad on USB: plug one in with its cable and unlock it"),
-            1 => devices.remove(0),
-            n => {
-                eprintln!("{n} devices are plugged in:");
-                for d in &devices {
-                    eprintln!("  {} ({}, iOS {}): --udid {}", d.name, d.class, d.os, d.usb.udid);
-                }
-                bail!("name the one to set up with --udid");
-            }
-        },
-    };
-    match d.class.as_str() {
-        "iPhone" | "iPad" => Ok(d),
-        "RealityDevice" | "AppleVision" => bail!(
-            "{} is a Vision Pro. Setting up Slashplayed on Vision Pro still needs a Mac with the Slashplayed Companion",
-            d.name
-        ),
-        other => bail!("{} is a {other}: Slashplayed runs on iPhone, iPad, and Vision Pro", d.name),
-    }
-}
-
 /// What a failed StartSession with usbmuxd's existing record means for that record.
 #[derive(Debug, PartialEq, Eq)]
 enum SessionRefusal {
@@ -135,7 +112,7 @@ fn classify_refusal(e: &IdeviceError) -> SessionRefusal {
 
 /// Makes sure this computer is trusted by the device (a lockdown pair record usbmuxd keeps), asking the
 /// person to tap Trust when it isn't. On a Mac that already syncs with the device, nothing happens.
-pub async fn ensure_trusted(d: &Device) -> Result<(), Report> {
+pub async fn ensure_trusted(d: &Device, ui: &dyn Frontend) -> Result<(), Report> {
     let mut mux = UsbmuxdConnection::default().await.map_err(no_usbmuxd)?;
     // No record at all (usbmuxd answers with an error for an unknown UDID) means pairing from scratch. If
     // usbmuxd itself is unreachable, get_buid below says so.
@@ -152,7 +129,7 @@ pub async fn ensure_trusted(d: &Device) -> Result<(), Report> {
                 SessionRefusal::NotAccepted => break,
                 SessionRefusal::Locked => {
                     if !said {
-                        eprintln!("Unlock {}: it trusts this computer, and setup goes on once it's unlocked.", d.name);
+                        ui.report(Event::Wait(Wait::UnlockTrusted { device: d.name.clone() }));
                         said = true;
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -171,18 +148,31 @@ pub async fn ensure_trusted(d: &Device) -> Result<(), Report> {
     loop {
         let mut l = LockdownClient::connect(&d.provider()).await?;
         let host_id = uuid_upper();
-        match l.pair(host_id, buid.clone(), Some(HOST_NAME)).await {
+        // A locked device refuses at once; an unlocked one asks, and the request waits for the answer. So the
+        // person is asked to tap Trust only once the request is waiting, which also replaces the Unlock words.
+        let answer = {
+            let pair = l.pair(host_id, buid.clone(), Some(HOST_NAME));
+            tokio::pin!(pair);
+            tokio::select! {
+                r = &mut pair => r,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(750)) => {
+                    ui.report(Event::Wait(Wait::Trust { device: d.name.clone() }));
+                    pair.await
+                }
+            }
+        };
+        match answer {
             Ok(mut record) => {
                 l.start_session(&record).await.context("the device accepted the pairing, but a session with it failed")?;
                 record.udid = Some(d.usb.udid.clone());
                 let bytes = Zeroizing::new(record.serialize()?);
                 mux.save_pair_record(&d.usb.udid, bytes.to_vec()).await.map_err(no_usbmuxd)?;
-                say(&format!("{} trusts this computer", d.name));
+                ui.say(&format!("{} trusts this computer", d.name));
                 return Ok(());
             }
             Err(IdeviceError::PasswordProtected) => {
                 if !said {
-                    eprintln!("Unlock {}: it asks whether to trust this computer once it's unlocked.", d.name);
+                    ui.report(Event::Wait(Wait::UnlockToTrust { device: d.name.clone() }));
                     said = true;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -204,23 +194,24 @@ fn uuid_upper() -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
-/// Developer Mode, which a development-signed app needs. If it's off, the option is revealed in Settings
-/// (iOS hides it until a developer tool asks) and the person turns it on there: that restarts the device,
-/// so this run stops and they run it again.
+/// Whether Developer Mode is on, which a development-signed app needs to open (installing one works without
+/// it). If it's off and `reveal`, the device is asked to show the option in Settings (iOS hides it until a
+/// developer tool asks), and the answer is said; the person turns it on there, which restarts the device
+/// (flow.rs says what then, and what else shows it when this doesn't).
 ///
 /// This is the run's first lockdown service, and where a device still locked since its restart says so:
 /// StartSession works before the first unlock (ensure_trusted gets through), but StartService answers
 /// "PasswordProtected" until then (checked on an iPhone, iOS 27.0.1, after Developer Mode's own restart). So
 /// a locked answer waits here for the unlock, as ensure_trusted's does; once unlocked, the later services
 /// (installation_proxy, house_arrest) work even if it locks again.
-pub async fn ensure_developer_mode(d: &Device) -> Result<(), Report> {
+pub async fn developer_mode(d: &Device, reveal: bool, ui: &dyn Frontend) -> Result<bool, Report> {
     let mut said = false;
     let mut amfi = loop {
         match AmfiClient::connect(&d.provider()).await {
             Ok(a) => break a,
             Err(e) if classify_refusal(&e) == SessionRefusal::Locked => {
                 if !said {
-                    eprintln!("Unlock {}: setup goes on once it's unlocked.", d.name);
+                    ui.report(Event::Wait(Wait::Unlock { device: d.name.clone() }));
                     said = true;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -229,21 +220,109 @@ pub async fn ensure_developer_mode(d: &Device) -> Result<(), Report> {
         }
     };
     if amfi.get_developer_mode_status().await? {
-        return Ok(());
+        return Ok(true);
     }
-    let _ = amfi.reveal_developer_mode_option_in_ui().await;
-    bail!(
-        "Developer Mode is off on {}. On it, open Settings > Privacy & Security > Developer Mode, turn it on, and restart when asked; after the restart, tap Turn On, enter the passcode, then run this again",
-        d.name
-    )
+    if !reveal {
+        return Ok(false);
+    }
+    // A connection of its own: amfid answers one request per connection and then closes it, so a reveal sent
+    // after the status on the same one never arrived ("device socket io failed", an iPhone on iOS 26.4.2),
+    // which is likely why the switch never showed for issue #140. pymobiledevice3 connects for each request
+    // too. Said either way: until now its answer was dropped, so nothing said it had failed.
+    drop(amfi);
+    let revealed = match AmfiClient::connect(&d.provider()).await {
+        Ok(mut amfi) => amfi.reveal_developer_mode_option_in_ui().await,
+        Err(e) => Err(e),
+    };
+    match revealed {
+        Ok(()) => ui.say("asked the device to show Developer Mode in Settings"),
+        Err(e) => ui.say(&format!("couldn't reveal Developer Mode ({e})")),
+    }
+    Ok(false)
 }
 
-/// Installs (or updates, keeping its data) the signed app from its IPA.
-pub async fn install(d: &Device, ipa: &Path) -> Result<(), Report> {
-    idevice::utils::installation::install_package(&d.provider(), ipa, None)
+/// Installs (or updates, keeping its data) the signed app from its IPA, saying how far along it is.
+pub async fn install(d: &Device, ipa: &Path, ui: &dyn Frontend) -> Result<(), Report> {
+    // Said at once, so the future it returns holds no borrow.
+    let progress = |(percent, ui): (u64, &dyn Frontend)| {
+        ui.report(Event::Progress(percent));
+        std::future::ready(())
+    };
+    idevice::utils::installation::install_package_with_callback(&d.provider(), ipa, None, progress, ui)
         .await
         .map_err(|e| report!("the install failed: {e}"))?;
     Ok(())
+}
+
+/// The bundle IDs of the user apps whose executable is the launcher's (apps/client/Info.plist): Slashplayed,
+/// whichever team signed it. What pairing without a sign-in needs in place of the team's <team>.slashplayed.
+pub async fn installed(d: &Device) -> Result<Vec<String>, Report> {
+    let fail = |e: IdeviceError| report!("couldn't list the apps on {} ({e})", d.name);
+    let mut ip = InstallationProxyClient::connect(&d.provider()).await.map_err(fail)?;
+    let apps = ip.get_apps(Some("User"), None).await.map_err(fail)?;
+    let mut ids: Vec<String> = apps
+        .into_iter()
+        .filter(|(_, info)| {
+            info.as_dictionary().and_then(|i| i.get("CFBundleExecutable")).and_then(|v| v.as_string()) == Some("slashplayed")
+        })
+        .map(|(id, _)| id)
+        .collect();
+    ids.sort();
+    Ok(ids)
+}
+
+/// When the installed app `bundle_id` stops opening (profile::signing_expiry): its App ID and signer's name from
+/// installation_proxy, its exact signer from the launcher's record when that's about this install, and every installed profile from misagent, those the companion installed and those the
+/// app renewed itself (apps/client/spapple.m). Only each profile's
+/// plist is read, for its entitlement, devices, certificates, and date; nothing of it is kept or logged.
+pub async fn profile_expiry(d: &Device, bundle_id: &str) -> Result<crate::profile::Signing, Report> {
+    let lookup = |e: IdeviceError| report!("couldn't look up {bundle_id} on {} ({e})", d.name);
+    let mut ip = InstallationProxyClient::connect(&d.provider()).await.map_err(lookup)?;
+    let apps = ip.get_apps(Some("User"), Some(vec![bundle_id.to_string()])).await.map_err(lookup)?;
+    let info = apps.get(bundle_id).and_then(|i| i.as_dictionary()).ok_or_else(|| report!("{bundle_id} isn't installed on {}", d.name))?;
+    // <team>.<bundle_id>, the team being whichever signed it.
+    let app_id = info
+        .get("Entitlements")
+        .and_then(|e| e.as_dictionary())
+        .and_then(|e| e.get("application-identifier"))
+        .and_then(|a| a.as_string())
+        .ok_or_else(|| report!("installation_proxy gives {bundle_id} no application-identifier"))?;
+    let named = info.get("SignerIdentity").and_then(|s| s.as_string());
+    let path = info.get("Path").and_then(|s| s.as_string());
+    let signer = match (signer_record(d, bundle_id, path).await, named) {
+        (Some(sum), _) => crate::profile::Signer::Exact(sum),
+        (None, Some(name)) => crate::profile::Signer::Named(name),
+        (None, None) => crate::profile::Signer::Unknown,
+    };
+    let fail = |e: IdeviceError| report!("couldn't list the provisioning profiles on {} ({e})", d.name);
+    let mut mis = MisagentClient::connect(&d.provider()).await.map_err(fail)?;
+    let all = mis.copy_all().await.map_err(fail)?;
+    Ok(crate::profile::signing_expiry(&all, app_id, signer, &d.usb.udid))
+}
+
+/// The SHA-256 of the certificate the installed app is signed with, from the launcher's record of its own
+/// code signature (Library/spsigner.json, apps/client/spapple.m's sp_signer_record). None when there's none (an
+/// older launcher, or one that couldn't tell), or it's about another install: its bundle path isn't
+/// installation_proxy's `path`, which iOS makes new whenever an install changes the bundle (two builds on the
+/// iPhone, iOS 27.2.1; the same bundle again kept it), so a re-sign since the app last opened doesn't leave
+/// the old certificate's word standing.
+async fn signer_record(d: &Device, bundle_id: &str, path: Option<&str>) -> Option<[u8; 32]> {
+    let mut afc = container(d, bundle_id).await.ok()?;
+    let record: serde_json::Value = serde_json::from_slice(&get(&mut afc, "Library/spsigner.json").await?).ok()?;
+    // The same folder, said as /private/var/... or /var/....
+    let bare = |p: &str| p.strip_prefix("/private").unwrap_or(p).trim_end_matches('/').to_string();
+    if bare(record.get("bundle")?.as_str()?) != bare(path?) {
+        return None;
+    }
+    let hex = record.get("sha256")?.as_str()?;
+    let mut sum = [0u8; 32];
+    if hex.len() != 64 {
+        return None;
+    }
+    for (i, b) in sum.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(sum)
 }
 
 /// The app's data container over AFC.

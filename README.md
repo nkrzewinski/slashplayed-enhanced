@@ -98,27 +98,25 @@ history, and MIT attribution are retained.
 
 Every World of Warcraft game Battle.net offers for the Mac: **Classic Era** (Hardcore and Season of
 Discovery included: switch the game mode in game), **TBC Anniversary**, **Mists of Pandaria
-Classic**, and **Retail**. They run on an **iPad** with M1 or later (or the A17 Pro iPad mini), an **iPhone 15 Pro** or later,
-and **Apple Vision Pro**. M1 iPads (the 2021 iPad Pros and the 5th-generation iPad Air) and the A17 Pro
-iPad mini are untested: Slashplayed has only been played on M2 and later iPads. If you try one, please
-[report how it goes](https://github.com/rollarz/slashplayed-enhanced/issues/new/choose), working or not,
-with the zip from the companion's **Help > Export Diagnostics…**.
+Classic**, and **Retail**. They run on an **iPad** with M1 or later (or the iPad (A16) or the A17
+Pro iPad mini), an **iPhone 14 Pro**, **iPhone 15**, or later, and **Apple Vision Pro**. The 6 GB
+ones (the iPad (A16), the iPhone 14 Pro and 14 Pro Max, and the iPhone 15 and 15 Plus) haven't been
+played on yet, and Retail may close in busy areas on them.
 In-game voice chat isn't supported on the device yet
 ([#12](https://github.com/paulstraw/slashplayed/issues/12)).
 
 ## Requirements
 
-- An **Apple Silicon Mac** with macOS 15 or later and Xcode. No Mac? For an iPad or iPhone, a tool for
-  Windows and Linux is in testing: see [Setting up without a Mac](docs/setup-without-a-mac.md).
-  Vision Pro needs a Mac.
-- An **Apple ID signed in to Xcode**. A free one works, and the app is signed again every 7 days; a
-  paid Apple Developer Program membership signs it for a year.
+- An **Apple Silicon Mac** with macOS 15 or later and Xcode, or, for an iPad or iPhone, a **Windows or
+  Linux** computer (see [On Windows or Linux](#on-windows-or-linux)). Vision Pro needs a Mac.
+- An **Apple ID**, signed in to Xcode on a Mac. A free one works, and the app is signed again every 7
+  days; a paid Apple Developer Program membership signs it for a year.
 - Your device on **iPadOS 26, iOS 26, or visionOS 27**. Setup walks you through pairing it with the
-  Mac and turning on Developer Mode.
+  computer and turning on Developer Mode.
 - A **Battle.net account** with an active World of Warcraft subscription. The game doesn't need to be
   installed on the Mac.
-- A **hardware keyboard** for typing in the game, which has no on-screen keyboard. On an iPhone, a
-  mouse needs AssistiveTouch on.
+- On a Vision Pro, a **hardware keyboard** for typing in the game, which has no on-screen keyboard
+  there (an iPad or iPhone has one). On an iPhone, a mouse needs AssistiveTouch on.
 - **[LocalDevVPN](https://apps.apple.com/app/id6755608044)**, free on the App Store, turned on when
   the game starts.
 - **Free space** on the device:
@@ -130,8 +128,8 @@ In-game voice chat isn't supported on the device yet
   | Mists of Pandaria Classic | ~150 GB |
   | Retail | ~150 GB |
 
-  A game grows toward these sizes as you play. Retail on an iPad or iPhone needs a 512 GB device
-  with 8 GB of memory.
+  A game grows toward these sizes as you play. Retail on an iPad or iPhone needs a 512 GB device,
+  and on one with 6 GB of memory it may close in busy areas.
 
 ## Get started
 
@@ -145,14 +143,19 @@ In-game voice chat isn't supported on the device yet
 2. Follow [Building from source](CONTRIBUTING.md#setup) for the Xcode, Rust, and dependency setup.
    Build with `apps/companion/build.sh`, then open the companion in `build/companion/`.
 3. Use the companion's setup assistant to pair your device and install the app. SPTouchBars is bundled
-   for Forever; Bagnon downloads on first game launch. In game, open **Settings > AddOns > SPTouchBars**
-   or type `/sptouch` to arrange the touch bars.
-4. Sign in using the normal Slashplayed flow, then play from the device. A hardware keyboard is still
-   needed for game text entry. [The guide](docs/guide.md) covers setup and day-to-day use.
+   for Forever. In game, open **Settings > AddOns > SPTouchBars** or type `/sptouch` to arrange the
+   touch bars. Other addons, Bagnon included, install from each game's **Addons** page in Slashplayed's
+   Settings.
+4. Sign in using the normal Slashplayed flow, then play from the device. Type game text on a hardware
+   keyboard or the on-screen keyboard (hold two fingers still on the game for a moment, lift them, and
+   tap **Keyboard**). [The guide](docs/guide.md) covers setup and day-to-day use.
 
 Until an Enhanced update channel exists, rebuild from this fork to receive its changes. The inherited
 companion updater points to upstream Slashplayed; installing an upstream companion update replaces
-Enhanced's companion build. Blizzard game patches are a separate update path.
+Enhanced's companion build. When Blizzard patches a game, the device updates it itself, or the
+companion's next Play copies the new version over.
+
+### Playing
 
 Leaving the game for more than about 30 seconds (closing its window, taking off the headset, or
 switching apps) can disconnect it. Use **Exit** or **Log Out** first to keep that session's settings.
@@ -164,12 +167,13 @@ companion's **Help > Export Diagnostics…**.
 
 ## How it works
 
-The companion downloads the Mac client from Blizzard, rewrites its load commands to point at
-Slashplayed's shim libraries, and signs it with your Apple ID. On the device, the shims stand in for
-AppKit, CoreAudio, and the other macOS frameworks, and a small helper prepares the client's
-executable memory under TXM at each launch (that's what LocalDevVPN is for).
-[architecture.md](docs/architecture.md) has the whole pipeline, and [research.md](docs/research.md)
-the experiments behind it.
+The companion builds Slashplayed, signs it with your Apple ID, and installs it. The game itself is never
+changed or signed: the companion downloads the Mac client from Blizzard and copies it to the device as it
+is, or the device downloads it itself, and Slashplayed loads it with a loader of its own. On the device,
+the shims stand in for AppKit, CoreAudio, and the other macOS frameworks, and a small helper prepares the
+client's executable memory under TXM at each launch (that's what LocalDevVPN is for).
+[How Slashplayed works](docs/architecture.md) is the overview, [the internals](docs/internals/README.md)
+have each part in detail, and [research.md](docs/research.md) the experiments behind it.
 
 ## Contributing
 
