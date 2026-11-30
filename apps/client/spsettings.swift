@@ -112,7 +112,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 // What the detail column's pages are: a control's settings, a game, the list of licenses, or one license's
 // text. A game's Addons page and its catalog (spaddonsscreen.swift) are pages too, by flavor.
 enum Page: Hashable {
-    case joystick, rightClick, keyboard, game(String), acknowledgements, license(License), addons(String), browse(String)
+    case joystick, rightClick, keyboard, game(String), acknowledgements, license(License), addons(String), browse(String), curse(String)
 }
 
 // The confirmations, each with Cancel as its default.
@@ -447,6 +447,7 @@ struct SettingsView: View {
                             LicenseView(license: license).navigationTitle(license.name).toolbar { DoneButton(settings: settings) }
                         case .addons(let f): AddonsView(addons: settings.addons(f), settings: settings)
                         case .browse(let f): AddonBrowseView(addons: settings.addons(f), settings: settings)
+                        case .curse(let f): CurseSearchView(addons: settings.addons(f), settings: settings)
                         default:
                             List { pageContent(page) }
                                 .listStyle(.insetGrouped)
@@ -503,7 +504,7 @@ struct SettingsView: View {
         case .game(let flavor): sp_flavor_name(flavor)
         case .acknowledgements: "Acknowledgements"
         case .license(let license): license.name
-        case .addons, .browse: ""  // their own views title themselves (spaddonsscreen.swift)
+        case .addons, .browse, .curse: ""  // their own views title themselves (spaddonsscreen.swift)
         }
     }
 

@@ -154,6 +154,7 @@ targets:
       # The launcher's CDN client and bind check (Foundation only), tested against BlizzardCDN and BindCheck,
       # and its addon manager.
       - ../client/spaddons.m
+      - ../client/spcurse.m
       - ../client/spbind.m
       - ../client/spcdn.m
       # spguest's own check of a client file, which spcdn.m's sp_slice_problem runs (the loader itself, and
@@ -167,7 +168,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.strawdynamics.slashplayed.companion.tests
         SWIFT_OBJC_BRIDGING_HEADER: Tests/SPCompanionTests-Bridging-Header.h
         CLANG_ENABLE_OBJC_ARC: YES
-        OTHER_LDFLAGS: -lz
+        OTHER_LDFLAGS: -lz -framework Security
         SWIFT_VERSION: "5.0"
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

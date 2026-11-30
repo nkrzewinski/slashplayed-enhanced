@@ -51,6 +51,12 @@ void sp_addons_refresh(NSString *flavor, void (^done)(NSString *_Nullable proble
 void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void (^done)(NSString *_Nullable problem));
 BOOL sp_addons_auto(void);
 void sp_addons_set_auto(BOOL on);
+// spcurse.m (spcurse.h says more): the CurseForge API key in the keychain, and Search CurseForge's search, its
+// results ({"project", "name", "summary", "author", "downloads", "version", "home", "allowed"}) on the main queue.
+NSString *_Nullable sp_curse_key(void);
+BOOL sp_curse_set_key(NSString *key);
+void sp_curse_search_async(NSString *query, NSString *flavor, void (^done)(NSArray<NSDictionary *> *_Nullable results,
+                                                                           NSString *_Nullable problem));
 
 // spjit.m: "iPad", "iPhone", or "Vision Pro"; and the relaunch to the start screen (Settings' `relaunch` drill
 // runs it as a game's Exit Game does), which hands it to the JIT helper and returns: the caller then exits.

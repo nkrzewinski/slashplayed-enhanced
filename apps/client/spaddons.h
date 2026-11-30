@@ -42,8 +42,9 @@ NSArray<NSDictionary *> *sp_addons_offered(NSDictionary *_Nullable catalog, NSSt
 // What's in the game's Interface/AddOns, for Settings' Installed list: one row per recorded addon, then per
 // catalog addon whose folders were added by hand, then per other folder (with folders named after another's
 // prefix, Details_Compare under Details). Each row: "id", "name", "version" (maybe empty), "source"
-// ("catalog", "github", or "hand"), "folders", and when known "latest" and "update" (@YES: a newer file),
-// "catalog" (the catalog id a hand-added folder matches), "repo", "updated" (when an update last changed it) and
+// ("catalog", "github", "curseforge", "zip", "file", or "hand"), "folders", and when known "latest" and "update" (@YES: a newer file),
+// "catalog" (the catalog id a hand-added folder matches), "curse" (the CurseForge project its TOC names, for
+// one added by hand), "project" and "home" (a CurseForge one's), "repo", "updated" (when an update last changed it) and
 // "previous" (the version before), and "needs" (required folders that aren't there).
 NSArray<NSDictionary *> *sp_addons_list(NSString *game, NSString *record, NSDictionary *_Nullable catalog, NSString *flavor);
 
@@ -83,7 +84,8 @@ NSString *sp_addons_folder(NSString *flavor);
 // Downloads the catalog and checks the game's GitHub links (sp_addons_check_github).
 void sp_addons_refresh(NSString *flavor, void (^done)(NSString *_Nullable problem));
 // `action` on `argument`: "install" a catalog id, "update" a row's id, "remove" a recorded id, "link" a GitHub
-// link, or "update-all".
+// link, "curse" a CurseForge project id (spcurse.h), "zip-url" an https link to a zip, "zip-file" the path of a
+// picked zip's copy, or "update-all".
 void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void (^done)(NSString *_Nullable problem));
 // "Update addons automatically", for every game.
 BOOL sp_addons_auto(void);

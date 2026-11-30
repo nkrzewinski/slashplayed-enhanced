@@ -11,6 +11,7 @@
 // are checked as it's inflated. Each folder is unpacked under Library/ and swapped into AddOns in one rename
 // (renamex_np's RENAME_SWAP when it's there already), so a game never sees half a folder.
 #import "spaddons.h"
+#import "spcurse.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -41,6 +42,12 @@ static NSString *hex(const uint8_t *b, size_t n) {
     NSMutableString *s = [NSMutableString stringWithCapacity:n * 2];
     for (size_t i = 0; i < n; i++) [s appendFormat:@"%02x", b[i]];
     return s;
+}
+
+static NSString *sha1(NSData *d) {
+    uint8_t md[CC_SHA1_DIGEST_LENGTH];
+    CC_SHA1(d.bytes, (CC_LONG)d.length, md);
+    return hex(md, sizeof md);
 }
 
 static NSString *sha256(NSData *d) {
@@ -446,9 +453,18 @@ NSArray<NSDictionary *> *sp_addons_list(NSString *game, NSString *record, NSDict
         NSMutableDictionary *row = [@{@"id": a[@"id"], @"name": a[@"name"] ?: a[@"id"], @"version": a[@"version"] ?: @"",
                                       @"source": a[@"source"] ?: @"catalog", @"folders": mine,
                                       @"needs": needs(a[@"requires"])} mutableCopy];
-        for (NSString *k in @[@"repo", @"updated", @"previous"])
+        for (NSString *k in @[@"repo", @"updated", @"previous", @"project", @"home", @"url"])
             if (a[k]) row[k] = a[k];
-        if ([a[@"source"] isEqual:@"github"]) {
+        // A zip's TOC says its version when the source doesn't (a zip link or file).
+        if (![row[@"version"] length]) row[@"version"] = toc_version(folder_toc(dir, mine[0], flavor)) ?: @"";
+        if ([a[@"source"] isEqual:@"curseforge"]) {
+            if ([a[@"latest"] isKindOfClass:NSString.class] && [a[@"latestFile"] isKindOfClass:NSNumber.class]) {
+                row[@"latest"] = a[@"latest"];
+                if (![a[@"latestFile"] isEqual:a[@"fileId"]]) row[@"update"] = @YES;
+            }
+        } else if ([a[@"source"] isEqual:@"zip"] || [a[@"source"] isEqual:@"file"]) {
+            // No newer file to know of: a zip link is installed again by hand.
+        } else if ([a[@"source"] isEqual:@"github"]) {
             if ([a[@"latest"] isKindOfClass:NSString.class]) {
                 row[@"latest"] = a[@"latest"];
                 if (![a[@"latest"] isEqual:a[@"version"]]) row[@"update"] = @YES;
@@ -485,11 +501,28 @@ NSArray<NSDictionary *> *sp_addons_list(NSString *game, NSString *record, NSDict
         groups[owner] = groups[owner] ?: [NSMutableArray array];
         [groups[owner] addObject:f];
     }
+    // Their TOCs' CurseForge projects (## X-Curse-Project-ID, as CurseForge's packager writes it), with the
+    // latest files the last check kept (spcurse.m's sp_curse_check).
+    NSData *cached = [NSData dataWithContentsOfFile:sp_curse_cache_path(record)];
+    NSDictionary *curse = cached ? [NSJSONSerialization JSONObjectWithData:cached options:0 error:nil] : nil;
+    if (![curse isKindOfClass:NSDictionary.class]) curse = nil;
     for (NSString *owner in case_sorted([NSSet setWithArray:groups.allKeys])) {
         NSDictionary *toc = folder_toc(dir, owner, flavor);
-        [rows addObject:@{@"id": [@"folder:" stringByAppendingString:owner], @"name": plain(toc[@"title"]) ?: owner,
-                          @"version": toc_version(toc) ?: @"", @"source": @"hand", @"folders": groups[owner],
-                          @"needs": needs(toc_requires(toc))}];
+        NSString *version = toc_version(toc) ?: @"";
+        NSMutableDictionary *row = [@{@"id": [@"folder:" stringByAppendingString:owner], @"name": plain(toc[@"title"]) ?: owner,
+                                      @"version": version, @"source": @"hand", @"folders": groups[owner],
+                                      @"needs": needs(toc_requires(toc))} mutableCopy];
+        NSNumber *project = sp_curse_project_id(toc[@"x-curse-project-id"] ?: @"");
+        if (project) {
+            row[@"curse"] = project.stringValue;
+            NSDictionary *latest = [curse[project.stringValue] isKindOfClass:NSDictionary.class] ? curse[project.stringValue] : nil;
+            if ([latest[@"version"] isKindOfClass:NSString.class]) {
+                row[@"latest"] = latest[@"version"];
+                // The TOC's version is all a hand-added folder says: an update when the latest file's name doesn't hold it.
+                row[@"update"] = @(!version.length || [latest[@"version"] rangeOfString:version options:NSCaseInsensitiveSearch].location == NSNotFound);
+            }
+        }
+        [rows addObject:row];
     }
     [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
@@ -652,7 +685,8 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     NSString *name = entry[@"name"] ?: entry[@"id"];
     NSDictionary *file = entry[@"file"];
     NSURL *url = [file[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:file[@"url"]] : nil;
-    if (![entry[@"id"] isKindOfClass:NSString.class] || ![url.scheme isEqual:@"https"]) {
+    BOOL local = url.isFileURL && [entry[@"source"] isEqual:@"file"];  // Install from Zip File's copy
+    if (![entry[@"id"] isKindOfClass:NSString.class] || (![url.scheme isEqual:@"https"] && !local)) {
         *problem = [NSString stringWithFormat:@"%@ has no file to download.", name];
         return nil;
     }
@@ -663,9 +697,10 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     if (!zip) { *problem = [NSString stringWithFormat:@"%@ couldn’t be downloaded (%@).", name, why]; return nil; }
     NSString *digest = sha256(zip);
     if ((size && zip.length != size.unsignedLongLongValue) || zip.length > max_zip ||
-        ([file[@"sha256"] isKindOfClass:NSString.class] && ![[file[@"sha256"] lowercaseString] isEqual:digest])) {
-        *problem = [NSString stringWithFormat:@"%@’s download isn’t the file the %@ lists, so it wasn’t installed.", name,
-                                              [entry[@"source"] isEqual:@"github"] ? @"release" : @"catalog"];
+        ([file[@"sha256"] isKindOfClass:NSString.class] && ![[file[@"sha256"] lowercaseString] isEqual:digest]) ||
+        ([file[@"sha1"] isKindOfClass:NSString.class] && ![[file[@"sha1"] lowercaseString] isEqual:sha1(zip)])) {
+        NSString *lists = @{@"github": @"release", @"curseforge": @"CurseForge project", @"zip": @"link"}[entry[@"source"]] ?: @"catalog";
+        *problem = [NSString stringWithFormat:@"%@’s download isn’t the file the %@ lists, so it wasn’t installed.", name, lists];
         return nil;
     }
     NSArray *folders = file[@"folders"], *requires = file[@"requires"];
@@ -720,7 +755,11 @@ NSString *sp_addons_install(NSDictionary *entry, NSString *flavor, NSDictionary 
     NSMutableDictionary *now = [@{@"id": entry[@"id"], @"name": name, @"version": entry[@"version"] ?: @"",
                                   @"source": entry[@"source"] ?: @"catalog", @"file": file[@"name"] ?: url.lastPathComponent,
                                   @"sha256": failed.count ? @"" : digest, @"folders": names, @"requires": requires ?: @[]} mutableCopy];
-    if (entry[@"repo"]) now[@"repo"] = entry[@"repo"];
+    for (NSString *k in @[@"repo", @"project", @"home"])
+        if (entry[k]) now[k] = entry[k];
+    if (file[@"fileId"]) now[@"fileId"] = now[@"latestFile"] = file[@"fileId"];
+    if ([entry[@"source"] isEqual:@"curseforge"]) now[@"latest"] = now[@"version"];
+    if ([entry[@"source"] isEqual:@"zip"]) now[@"url"] = file[@"url"];
     if (was && ![previous isEqual:now[@"version"]]) {
         now[@"previous"] = previous ?: @"";
         now[@"updated"] = [NSISO8601DateFormatter stringFromDate:NSDate.date timeZone:NSTimeZone.systemTimeZone
@@ -839,12 +878,31 @@ void sp_addons_set_auto(BOOL on) {
     say([@"update automatically: " stringByAppendingString:on ? @"on" : @"off"]);
 }
 
+// The game's CurseForge projects' latest files (spcurse.m), when the person has a key.
+static void check_curse(NSString *flavor) {
+    NSString *key = sp_curse_key();
+    if (!key) return;
+    say([NSString stringWithFormat:@"%@ curseforge: %@", flavor, sp_curse_check(game_path(flavor), record_path(flavor),
+                                                                                  sp_curse_cache_path(record_path(flavor)), flavor, key,
+                                                                                  sp_curse_session())]);
+}
+
+// A CurseForge project's latest file for the game, as an entry to install.
+static NSDictionary *curse_entry(id project, NSString *flavor, NSString **problem) {
+    NSString *key = sp_curse_key();
+    NSNumber *p = [project isKindOfClass:NSNumber.class] ? project : sp_curse_project_id([project description] ?: @"");
+    if (!key) { *problem = @"Add your CurseForge API key in Search CurseForge first."; return nil; }
+    if (!p) { *problem = @"That isn’t a CurseForge project id."; return nil; }
+    return sp_curse_entry(p, flavor, key, sp_curse_session(), problem);
+}
+
 void sp_addons_refresh(NSString *flavor, void (^done)(NSString *problem)) {
     dispatch_async(addons_queue(), ^{
         SPFetch fetch = session();
         NSString *problem = nil;
         refresh_catalog(fetch, &problem);
         say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+        check_curse(flavor);
         dispatch_async(dispatch_get_main_queue(), ^{ done(problem); });
     });
 }
@@ -856,10 +914,12 @@ static NSArray<NSDictionary *> *updates(NSString *flavor, NSDictionary *catalog,
     NSArray *offered = sp_addons_offered(catalog, flavor);
     for (NSDictionary *row in sp_addons_list(game_path(flavor), record_path(flavor), catalog, flavor)) {
         if (![row[@"update"] boolValue] || (only && ![only containsObject:row[@"id"]])) continue;
-        if (recorded && row[@"catalog"]) continue;  // hand-added folders update only on a tap
+        if (recorded && [row[@"source"] isEqual:@"hand"]) continue;  // hand-added folders update only on a tap
         NSString *why = nil;
         NSDictionary *e = nil;
         if ([row[@"source"] isEqual:@"github"]) e = sp_addons_github(row[@"repo"], flavor, catalog, fetch, &why);
+        else if ([row[@"source"] isEqual:@"curseforge"]) e = curse_entry(row[@"project"], flavor, &why);
+        else if (row[@"curse"] && !row[@"catalog"]) e = curse_entry(row[@"curse"], flavor, &why);
         else
             for (NSDictionary *o in offered)
                 if ([o[@"id"] isEqual:row[@"catalog"] ?: row[@"id"]]) e = o;
@@ -869,9 +929,27 @@ static NSArray<NSDictionary *> *updates(NSString *flavor, NSDictionary *catalog,
     return out;
 }
 
+// Install from Zip Link (an https link to a .zip) or Install from Zip File (the picked file's copy in tmp/): an
+// entry with no size or hash to check, so the zip's own checks (its CRCs, its TOCs) are what's checked.
+static NSDictionary *zip_entry(NSString *text, BOOL local, NSString **problem) {
+    NSString *s = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSURL *url = local ? [NSURL fileURLWithPath:s] : [NSURL URLWithString:s];
+    if (!url || (!local && ![url.scheme.lowercaseString isEqual:@"https"])) {
+        *problem = @"That isn’t an https link to a zip.";
+        return nil;
+    }
+    NSString *name = url.lastPathComponent.stringByRemovingPercentEncoding ?: url.lastPathComponent;
+    if ([name.lowercaseString hasSuffix:@".zip"]) name = name.stringByDeletingPathExtension;
+    if (!name.length || [name isEqual:@"/"]) name = url.host ?: @"zip";
+    NSString *ident = local ? [@"file:" stringByAppendingString:name.lowercaseString]
+                            : [@"zip:" stringByAppendingString:[url.host.lowercaseString stringByAppendingString:url.path.lowercaseString]];
+    return @{@"id": ident, @"name": name, @"version": @"", @"source": local ? @"file" : @"zip",
+             @"file": @{@"name": url.lastPathComponent, @"url": url.absoluteString}};
+}
+
 void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void (^done)(NSString *problem)) {
     dispatch_async(addons_queue(), ^{
-        SPFetch fetch = session();
+        __block SPFetch fetch = session();
         NSString *problem = nil;
         NSDictionary *catalog = sp_addons_cached_catalog();
         NSMutableArray<NSString *> *problems = [NSMutableArray array];
@@ -883,6 +961,19 @@ void sp_addons_run(NSString *flavor, NSString *action, NSString *argument, void 
             NSDictionary *e = sp_addons_github(argument, flavor, catalog, fetch, &problem);
             if (e) [install addObject:e];
             else say([NSString stringWithFormat:@"%@: link: %@", flavor, problem]);
+        } else if ([action isEqual:@"curse"]) {
+            NSDictionary *e = curse_entry(argument, flavor, &problem);
+            if (e) [install addObject:e];
+            else say([NSString stringWithFormat:@"%@: curseforge %@: %@", flavor, argument, problem]);
+        } else if ([action isEqual:@"zip-url"] || [action isEqual:@"zip-file"]) {
+            NSDictionary *e = zip_entry(argument, [action isEqual:@"zip-file"], &problem);
+            if (e) [install addObject:e];
+            else say([NSString stringWithFormat:@"%@: zip: %@", flavor, problem]);
+            if ([action isEqual:@"zip-file"]) fetch = ^NSData *(NSURL *url, NSRange range, NSString **why) {
+                NSData *d = [NSData dataWithContentsOfURL:url];
+                if (!d) *why = @"the file couldn’t be read";
+                return d;
+            };
         } else if ([action isEqual:@"install"]) {
             for (NSDictionary *o in sp_addons_offered(catalog, flavor))
                 if ([o[@"id"] isEqual:argument]) [install addObject:o];
@@ -924,6 +1015,7 @@ void sp_addons_background(NSArray<NSString *> *flavors) {
                                        catalog[@"generated"], (unsigned long)[catalog[@"addons"] count], (unsigned long)games.count]);
         for (NSString *flavor in games) {
             say([NSString stringWithFormat:@"%@ github: %@", flavor, sp_addons_check_github(record_path(flavor), flavor, fetch)]);
+            check_curse(flavor);
             NSMutableArray *problems = [NSMutableArray array];
             NSArray *pending = updates(flavor, catalog, fetch, nil, YES, problems);
             say([NSString stringWithFormat:@"%@: %lu with updates%@", flavor, (unsigned long)pending.count,

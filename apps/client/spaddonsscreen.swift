@@ -5,6 +5,7 @@
 // it reads back (sp_addons_rows, sp_addons_browse) and say what went wrong.
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private func say(_ s: String) { sp_launch_say("addons: " + s) }
 
@@ -12,6 +13,7 @@ private func say(_ s: String) { sp_launch_say("addons: " + s) }
 struct AddonRow: Identifiable, Hashable {
     let id: String, name: String, version: String, source: String, folders: [String]
     let latest: String?, update: Bool, catalog: String?, previous: String?, updated: Date?, needs: [String]
+    let curse: String?, home: String?  // a hand-added folder's CurseForge project (its TOC's); a CurseForge addon's page
     init(_ d: NSDictionary) {
         id = d["id"] as? String ?? ""
         name = d["name"] as? String ?? id
@@ -24,9 +26,11 @@ struct AddonRow: Identifiable, Hashable {
         previous = d["previous"] as? String
         updated = (d["updated"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
         needs = d["needs"] as? [String] ?? []
+        curse = d["curse"] as? String
+        home = d["home"] as? String
     }
     // Installed by Slashplayed, so it can remove it; a folder added by hand is the person's to remove, in Files.
-    var removable: Bool { source == "catalog" || source == "github" }
+    var removable: Bool { ["catalog", "github", "curseforge", "zip", "file"].contains(source) }
 }
 
 // One addon the catalog offers for the game (sp_addons_offered).
@@ -40,6 +44,22 @@ struct CatalogAddon: Identifiable, Hashable {
         let file = d["file"] as? [String: Any] ?? [:]
         folders = (file["folders"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
         requires = file["requires"] as? [String] ?? []
+    }
+}
+
+// One CurseForge project for the game (spcurse.h's sp_curse_search).
+struct CurseAddon: Identifiable, Hashable {
+    let project: Int, name: String, summary: String, author: String, downloads: Int, version: String, home: String, allowed: Bool
+    var id: String { "curse:\(project)" }
+    init(_ d: NSDictionary) {
+        project = (d["project"] as? NSNumber)?.intValue ?? 0
+        name = d["name"] as? String ?? String(project)
+        summary = d["summary"] as? String ?? ""
+        author = d["author"] as? String ?? ""
+        downloads = (d["downloads"] as? NSNumber)?.intValue ?? 0
+        version = d["version"] as? String ?? ""
+        home = d["home"] as? String ?? ""
+        allowed = d["allowed"] as? Bool ?? true
     }
 }
 
@@ -66,6 +86,14 @@ final class Addons: ObservableObject {
     @Published var linkShown = false
     @Published var link = ""
     @Published var automatic = sp_addons_auto()
+    @Published var zipShown = false, zipPicking = false
+    @Published var zipLink = ""
+    // Search CurseForge: the key's there, the results of the last search, and what's typed.
+    @Published var curseKeyed = sp_curse_key() != nil
+    @Published var curseResults: [CurseAddon] = []
+    @Published var curseSearching = false
+    @Published var curseQuery = ""
+    private var curseAsked: String?
     private var refreshed = false
     private var afterRefresh: [() -> Void] = []
 
@@ -159,6 +187,68 @@ final class Addons: ObservableObject {
         if !text.isEmpty { run("link", text, busy: "link") }
     }
 
+    // ---- CurseForge and zips
+
+    func saveCurseKey(_ key: String) {
+        if !sp_curse_set_key(key) { problem = "The key couldn’t be saved in the keychain." }
+        curseKeyed = sp_curse_key() != nil
+        say("curseforge key \(curseKeyed ? "saved" : "forgotten")")
+        curseAsked = nil
+        if curseKeyed { searchCurse(force: true); refreshed = false; refreshOnce() }
+    }
+
+    // The query's results (an empty query: the most downloaded for the game), once per distinct query.
+    func searchCurse(force: Bool = false) {
+        let q = curseQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard curseKeyed, force || q != curseAsked else { return }
+        curseAsked = q
+        curseSearching = true
+        sp_curse_search_async(q, flavor) { [weak self] results, problem in
+            guard let self, self.curseAsked == q else { return }
+            curseSearching = false
+            curseResults = (results ?? []).map { CurseAddon($0 as NSDictionary) }
+            if let problem { self.problem = problem }
+        }
+    }
+
+    // A CurseForge project (a search result, or a hand-added folder's TOC's): installed, or replaced, from it.
+    func installCurse(_ project: String) { run("curse", project, busy: "curse:" + project) }
+
+    // The installed row for a CurseForge project: its own, or a hand-added folder that names it.
+    func row(curse project: Int) -> AddonRow? {
+        rows.first { $0.id == "curse:\(project)" || $0.curse == String(project) }
+    }
+
+    func addZipLink() {
+        let text = zipLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        zipLink = ""
+        if !text.isEmpty { run("zip-url", text, busy: "zip") }
+    }
+
+    // The picked zip, copied into tmp/ while its access lasts, then installed from there (and the copy deleted).
+    func installZipFile(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let copy = dir.appendingPathComponent(url.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: copy)
+        } catch {
+            problem = "\(url.lastPathComponent) couldn’t be read."
+            return
+        }
+        busy.insert("zip")
+        sp_addons_run(flavor, "zip-file", copy.path) { [weak self] problem in
+            try? FileManager.default.removeItem(at: dir)
+            guard let self else { return }
+            busy.remove("zip")
+            reload()
+            if let problem { self.problem = problem }
+        }
+    }
+
     func setAutomatic(_ on: Bool) {
         sp_addons_set_auto(on)
         automatic = sp_addons_auto()
@@ -193,7 +283,11 @@ private func detail(_ r: AddonRow) -> String {
     switch r.source {
     case "catalog": parts.append("From the catalog")
     case "github": parts.append("From GitHub")
-    default: parts.append(r.catalog != nil ? "Added by hand, in the catalog" : "Updated by hand")
+    case "curseforge": parts.append("From CurseForge")
+    case "zip": parts.append("From a zip link")
+    case "file": parts.append("From a zip file")
+    default:
+        parts.append(r.catalog != nil ? "Added by hand, in the catalog" : r.curse != nil ? "Added by hand, on CurseForge" : "Updated by hand")
     }
     if let when = r.updated, let previous = r.previous, -when.timeIntervalSinceNow < 7 * 86400, !r.update {
         parts.append("Updated from \(previous.isEmpty ? "an earlier version" : previous) \(when.formatted(.relative(presentation: .named)))")
@@ -226,6 +320,7 @@ struct AddonsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { DoneButton(settings: settings) }
         .onAppear { addons.reload(); addons.refreshOnce() }
+        .fileImporter(isPresented: $addons.zipPicking, allowedContentTypes: [.zip]) { addons.installZipFile($0) }
         .modifier(AddonAlerts(addons: addons))
     }
 
@@ -248,8 +343,19 @@ struct AddonsView: View {
                         if let provider = addons.providing(need) {
                             Button("Needs \(need): Install \(provider.name)") { addons.install(provider) }
                                 .font(.subheadline).buttonStyle(.borderless)
+                        } else if addons.curseKeyed {
+                            NavigationLink(value: Page.curse(addons.flavor)) {
+                                Text("Needs \(need): Search CurseForge").font(.subheadline)
+                            }
+                            .simultaneousGesture(TapGesture().onEnded { addons.curseQuery = need })
                         } else {
                             Text("Needs \(need), which isn’t in the catalog.").font(.subheadline).foregroundStyle(.orange)
+                        }
+                    }
+                    if r.source == "hand", let project = r.curse, r.catalog == nil, !r.update {
+                        BusyOr(busy: addons.busy.contains("curse:" + project)) {
+                            Button("Install from CurseForge") { addons.installCurse(project) }
+                                .font(.subheadline).buttonStyle(.borderless).disabled(!addons.curseKeyed)
                         }
                     }
                 }
@@ -263,7 +369,7 @@ struct AddonsView: View {
         } header: {
             Text("Installed")
         } footer: {
-            Text("Changes apply the next time \(name) starts. Addons you added in Files are updated by hand, unless the catalog has them: then Update replaces them with the catalog’s.")
+            Text("Changes apply the next time \(name) starts. Addons you added in Files are updated by hand, unless the catalog or CurseForge has them: then Update replaces them with that copy, which is kept up to date from then on.")
         }
     }
 
@@ -288,12 +394,23 @@ struct AddonsView: View {
                     else { Text("\(addons.offered.count)") }
                 }
             }
+            NavigationLink(value: Page.curse(addons.flavor)) {
+                LabeledContent("Search CurseForge") {
+                    if !addons.curseKeyed { Text("Needs a key") }
+                }
+            }
             BusyOr(busy: addons.busy.contains("link")) {
                 Button("Add from GitHub…") { addons.linkShown = true }
             }
+            BusyOr(busy: addons.busy.contains("zip")) {
+                Menu("Install from Zip…") {
+                    Button("Zip Link…", systemImage: "link") { addons.zipShown = true }
+                    Button("Zip File…", systemImage: "doc.zipper") { addons.zipPicking = true }
+                }
+            }
             Button("Open AddOns Folder") { addons.openFolder() }
         } footer: {
-            Text("Each addon downloads from where its author publishes it, checked against Slashplayed’s catalog. Add from GitHub installs the latest release of a repository the catalog doesn’t have.")
+            Text("Each addon downloads from where its author publishes it, checked against Slashplayed’s catalog or CurseForge. Add from GitHub installs the latest release of a repository the catalog doesn’t have. A zip installs as it is, and isn’t updated.")
         }
     }
 }
@@ -393,6 +510,16 @@ private struct AddonAlerts: ViewModifier {
             } message: {
                 Text("owner/repo, or its link. Its latest release is installed and kept up to date.")
             }
+            .alert("Install from Zip Link", isPresented: $addons.zipShown) {
+                TextField("https://…/Addon.zip", text: $addons.zipLink)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                Button("Cancel", role: .cancel) { addons.zipLink = "" }
+                Button("Install") { addons.addZipLink() }
+            } message: {
+                Text("A direct https link to an addon’s zip. Its folders replace any of the same name.")
+            }
     }
 
     private var askTitle: String {
@@ -400,6 +527,85 @@ private struct AddonAlerts: ViewModifier {
         case .remove(let r): "Remove \(r.name)?"
         case .dependencies(let a, _): "Install \(a.name)?"
         case nil: ""
+        }
+    }
+}
+
+// Search CurseForge: the person's API key first (kept in the keychain), then the game's projects, most downloaded
+// first, searchable. Install and Update run on the addons' queue as the catalog's do.
+struct CurseSearchView: View {
+    @ObservedObject var addons: Addons
+    let settings: Settings
+    @State private var key = ""
+    @State private var keyShown = false
+
+    var body: some View {
+        List {
+            if !addons.curseKeyed || keyShown { keySection }
+            if addons.curseKeyed {
+                Section {
+                    if addons.curseSearching && addons.curseResults.isEmpty { ProgressView() }
+                    else if addons.curseResults.isEmpty { Text("No addons found for \(sp_flavor_name(addons.flavor)).").foregroundStyle(.secondary) }
+                    ForEach(addons.curseResults) { a in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name)
+                                if !a.summary.isEmpty { Text(a.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                                Text([a.version, a.author.isEmpty ? nil : "by \(a.author)",
+                                      "\(a.downloads.formatted(.number.notation(.compactName))) downloads"]
+                                        .compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            BusyOr(busy: addons.busy.contains(a.id)) { action(a) }
+                        }
+                    }
+                } footer: {
+                    Text("Projects with a file for \(sp_flavor_name(addons.flavor)), most downloaded first. Releases are preferred; a project with only betas or alphas installs its newest.")
+                }
+                Section {
+                    Button(keyShown ? "Hide API Key" : "Change API Key") { keyShown.toggle() }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .searchable(text: $addons.curseQuery, prompt: "Search CurseForge")
+        .onSubmit(of: .search) { addons.searchCurse() }
+        .onChange(of: addons.curseQuery) { _, q in if q.isEmpty { addons.searchCurse() } }
+        .navigationTitle("CurseForge")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { DoneButton(settings: settings) }
+        .onAppear { addons.searchCurse() }
+        .modifier(AddonAlerts(addons: addons))
+    }
+
+    private var keySection: some View {
+        Section {
+            SecureField("API key", text: $key)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Save Key") { addons.saveCurseKey(key); key = ""; keyShown = false }
+                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+            if addons.curseKeyed {
+                Button("Forget Key", role: .destructive) { addons.saveCurseKey(""); keyShown = false }
+            }
+            Link("Get a key at console.curseforge.com", destination: URL(string: "https://console.curseforge.com/")!)
+        } header: {
+            Text("CurseForge API Key")
+        } footer: {
+            Text("CurseForge’s API needs your own key. It’s kept in this device’s keychain and sent only to CurseForge.")
+        }
+    }
+
+    @ViewBuilder private func action(_ a: CurseAddon) -> some View {
+        if let row = addons.row(curse: a.project) {
+            if row.update { Button("Update") { addons.update(row) }.buttonStyle(.borderless) }
+            else if row.source == "hand" { Button("Replace") { addons.installCurse(String(a.project)) }.buttonStyle(.borderless) }
+            else { Text("Installed").foregroundStyle(.secondary) }
+        } else if !a.allowed, let home = URL(string: a.home) {
+            Link("On CurseForge", destination: home).buttonStyle(.borderless)
+        } else {
+            Button("Install") { addons.installCurse(String(a.project)) }.buttonStyle(.borderless)
         }
     }
 }
