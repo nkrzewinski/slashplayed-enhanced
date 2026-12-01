@@ -86,7 +86,8 @@ final class Addons: ObservableObject {
     @Published var linkShown = false
     @Published var link = ""
     @Published var automatic = sp_addons_auto()
-    @Published var zipShown = false, zipPicking = false
+    @Published var zipShown = false
+    @Published var zipPicking = false
     @Published var zipLink = ""
     // Search CurseForge: the key's there, the results of the last search, and what's typed.
     @Published var curseKeyed = sp_curse_key() != nil
