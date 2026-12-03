@@ -781,6 +781,12 @@ static double sp_chord_window(void) {
 // with an NPC under it (Anniversary, iPhone 16 Pro): only the menu came up.
 // The menu opens at the lift rather than during the hold, so a still moment in a two-finger mouselook
 // doesn't bring it up while the fingers are down, and any move past a tap's slop cancels it.
+//
+// iPadOS also opens an edit menu interaction's menu on a mouse's or trackpad's secondary click, so every
+// right-click (a mouselook, an NPC) brought the menu up too. The start screen's "Right-Click Menu" switch
+// (Enhanced; sp_mouse_menu_off) turns that off; the finger gesture's menu, which carries its own
+// identifier, is shown either way.
+static NSString *const sp_finger_menu = @"sp.finger";
 #endif
 
 @implementation SPInputView {
@@ -950,7 +956,7 @@ static double sp_chord_window(void) {
     static int logged;
     if (logged++ < 20) sp_stub_log("input: edit menu shown");
     if (!sp_keyboard_up()) [self becomeFirstResponder];  // the keyboard's view would close it
-    [_edit_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:p]];
+    [_edit_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:sp_finger_menu sourcePoint:p]];
 }
 
 // The system's own commands this view answers for (canPerformAction:): Copy, and Paste when the clipboard
@@ -959,6 +965,11 @@ static double sp_chord_window(void) {
 - (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction
            menuForConfiguration:(UIEditMenuConfiguration *)configuration
                suggestedActions:(NSArray<UIMenuElement *> *)suggested {
+    if (![configuration.identifier isEqual:sp_finger_menu] && [NSUserDefaults.standardUserDefaults boolForKey:@"sp_mouse_menu_off"]) {
+        static int logged;
+        if (logged++ < 5) sp_stub_log("input: right-click menu off");
+        return nil;  // none shown
+    }
     if (sp_keyboard_up() || GCKeyboard.coalescedKeyboard) return [UIMenu menuWithChildren:suggested];
     CGPoint at = configuration.sourcePoint;
     UIAction *keyboard = [UIAction actionWithTitle:@"Keyboard" image:[UIImage systemImageNamed:@"keyboard"]

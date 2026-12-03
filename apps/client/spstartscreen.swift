@@ -250,6 +250,9 @@ private struct StartView: View {
                     Button(model.title(flavor)) { model.pick(flavor) }
                         .buttonStyle(GameButtonStyle(height: 66))
                 }
+                #if !os(visionOS)
+                mouseMenu
+                #endif
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { games = $0 }
         }
@@ -264,6 +267,22 @@ private struct StartView: View {
         .frame(width: layout.scroll.width, height: layout.scroll.height)
         .offset(x: layout.scroll.minX, y: layout.scroll.minY)
     }
+
+    #if !os(visionOS)
+    // Enhanced: whether a mouse's right-click opens the Copy, Paste, Keyboard menu in game (spevent.m reads
+    // sp_mouse_menu_off). Off for a session played with a mouse; the two-finger hold's menu stays either way.
+    @AppStorage("sp_mouse_menu_off") private var mouseMenuOff = false
+
+    private var mouseMenu: some View {
+        Toggle(isOn: Binding(get: { !mouseMenuOff }, set: { mouseMenuOff = !$0 })) {
+            Label("Mouse Right-Click Menu", systemImage: "computermouse")
+                .foregroundStyle(gold)
+        }
+        .tint(gold)
+        .padding(.horizontal, 4)
+        .padding(.top, 8)
+    }
+    #endif
 
     // The gear: a gold-framed square, a fixed 44 points, so the symbol doesn't grow with the text size; a
     // long press shows it large instead (the Large Content Viewer).
