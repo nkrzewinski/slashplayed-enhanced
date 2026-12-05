@@ -705,9 +705,16 @@ static void sp_keyboard_forget(void);
 // has them right. So on an iPhone the left button comes from touches and the others from GCMouse,
 // except for buttons GCMouse has no input for (an MX Master's gesture button), which only the pointer
 // touch reports.
+// Not every iPhone makes that left click a touch: on an iPhone Duo (iOS 27.3 beta, AssistiveTouch's
+// Perform Touch Gestures off) no click touch ever came, and with GCMouse's left ignored and the pointer
+// touch's left masked off, left clicks did nothing in the game while the right button, from GCMouse,
+// worked (issue #121). So GCMouse has the left button too until a click touch shows this iPhone makes
+// them: GCMouse's late left on an iPhone that does comes after the touch, and is ignored from then on.
 static BOOL sp_assistive_mouse(void) {
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
 }
+
+static BOOL sp_click_touches;  // an AssistiveTouch left click has come as a touch (touchesBegan:)
 
 static UIEventButtonMask sp_gcmouse_mask;  // the buttons some GCMouse has an input for, as UIKit's bits
 
@@ -716,7 +723,10 @@ static void sp_watch_mouse(GCMouse *m) {
                  m.mouseInput.middleButton != nil, (unsigned long)m.mouseInput.auxiliaryButtons.count].UTF8String);
     // Left and right too: UIKit's button mask doesn't drop a button released while another is held.
     m.mouseInput.leftButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
-        if (!sp_assistive_mouse()) sp_mouse_button(0, pressed, sp_pointer);
+        if (!sp_assistive_mouse() || !sp_click_touches) sp_mouse_button(0, pressed, sp_pointer);
+        static int logged;
+        if (sp_assistive_mouse() && !sp_click_touches && logged++ < 5)
+            sp_stub_log(pressed ? "input: left down from GCMouse (no click touches yet)" : "input: left up from GCMouse");
     };
     m.mouseInput.rightButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
         sp_mouse_button(1, pressed, sp_pointer);
@@ -781,12 +791,6 @@ static double sp_chord_window(void) {
 // with an NPC under it (Anniversary, iPhone 16 Pro): only the menu came up.
 // The menu opens at the lift rather than during the hold, so a still moment in a two-finger mouselook
 // doesn't bring it up while the fingers are down, and any move past a tap's slop cancels it.
-//
-// iPadOS also opens an edit menu interaction's menu on a mouse's or trackpad's secondary click, so every
-// right-click (a mouselook, an NPC) brought the menu up too. The start screen's "Right-Click Menu" switch
-// (Enhanced; sp_mouse_menu_off) turns that off; the finger gesture's menu, which carries its own
-// identifier, is shown either way.
-static NSString *const sp_finger_menu = @"sp.finger";
 #endif
 
 @implementation SPInputView {
@@ -804,7 +808,8 @@ static NSString *const sp_finger_menu = @"sp.finger";
     SPJoystick *_joystick;
     NSArray<SPKeyboardButton *> *_keyboardButtons;
 #endif
-    UIEditMenuInteraction *_edit_menu;
+    UIEditMenuInteraction *_edit_menu;    // attached only while the gesture's menu is up (sp_show_edit_menu:)
+    NSUInteger _edit_menu_gen;            // bumped on each show, so an older menu's dismissal leaves a newer one
     UITouch *_press;                      // the first finger of the fingers down, for the edit menu's gesture
     NSTimeInterval _press_at;             // when it landed
     CGPoint _press_start;                 // where (UIKit)
@@ -881,10 +886,6 @@ static NSString *const sp_finger_menu = @"sp.finger";
     [notifications addObserver:self selector:@selector(sp_game_frame:) name:@"SPGameFirstFrame" object:nil];
 #endif
     if (!getenv("SP_CURSOR_SYSTEM")) [self addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]];
-#if !TARGET_OS_VISION
-    _edit_menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
-    [self addInteraction:_edit_menu];
-#endif
     [NSNotificationCenter.defaultCenter addObserverForName:UIPointerLockStateDidChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *n) {
         UIScene *scene = n.userInfo[UIPointerLockStateSceneUserInfoKey];
@@ -951,12 +952,37 @@ static NSString *const sp_finger_menu = @"sp.finger";
     return UIEditingInteractionConfigurationNone;
 }
 
+// The interaction is on the view only from here until its menu is dismissed. Attached, it opens the menu
+// by itself on a mouse's or trackpad's secondary click, with a recognizer of its own, and the right press
+// never reached the game: no right-drag mouselook on an iPad, and an iPhone's AssistiveTouch right click
+// opened Copy and Paste (#120, #121; from 1.6.0, when it was always attached).
 // p: UIKit, in this view.
 - (void)sp_show_edit_menu:(CGPoint)p {
     static int logged;
     if (logged++ < 20) sp_stub_log("input: edit menu shown");
     if (!sp_keyboard_up()) [self becomeFirstResponder];  // the keyboard's view would close it
-    [_edit_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:sp_finger_menu sourcePoint:p]];
+    if (!_edit_menu) {
+        _edit_menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
+        [self addInteraction:_edit_menu];
+    }
+    _edit_menu_gen++;
+    [_edit_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:p]];
+}
+
+// Off the view once the menu has gone, after its animation, unless the gesture showed it again meanwhile.
+// Paste and Copy go to this view as first responder and Keyboard's handler is the menu's own, so none of
+// them needs the interaction once it's gone.
+- (void)editMenuInteraction:(UIEditMenuInteraction *)interaction
+    willDismissMenuForConfiguration:(UIEditMenuConfiguration *)configuration
+                           animator:(id<UIEditMenuInteractionAnimating>)animator {
+    NSUInteger gen = _edit_menu_gen;
+    __weak SPInputView *weak = self;
+    [animator addCompletion:^{
+        SPInputView *me = weak;
+        if (!me || me->_edit_menu != interaction || me->_edit_menu_gen != gen) return;
+        [me removeInteraction:interaction];
+        me->_edit_menu = nil;
+    }];
 }
 
 // The system's own commands this view answers for (canPerformAction:): Copy, and Paste when the clipboard
@@ -965,11 +991,6 @@ static NSString *const sp_finger_menu = @"sp.finger";
 - (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction
            menuForConfiguration:(UIEditMenuConfiguration *)configuration
                suggestedActions:(NSArray<UIMenuElement *> *)suggested {
-    if (![configuration.identifier isEqual:sp_finger_menu] && [NSUserDefaults.standardUserDefaults boolForKey:@"sp_mouse_menu_off"]) {
-        static int logged;
-        if (logged++ < 5) sp_stub_log("input: right-click menu off");
-        return nil;  // none shown
-    }
     if (sp_keyboard_up() || GCKeyboard.coalescedKeyboard) return [UIMenu menuWithChildren:suggested];
     CGPoint at = configuration.sourcePoint;
     UIAction *keyboard = [UIAction actionWithTitle:@"Keyboard" image:[UIImage systemImageNamed:@"keyboard"]
@@ -1176,6 +1197,10 @@ static NSString *const sp_finger_menu = @"sp.finger";
             sp_cursor_update();
         }
         [_touches addObject:t];
+        if (!sp_click_touches && sp_assistive_mouse() && t.type == UITouchTypeDirect && t.majorRadiusTolerance == 0) {
+            sp_click_touches = YES;
+            sp_stub_log("input: AssistiveTouch clicks come as touches; the left button is theirs from now on");
+        }
 #if !TARGET_OS_VISION
         sp_keyboard_forget();  // the box typed in may have lost focus, or another have it
         [self sp_press_began:t];

@@ -50,9 +50,13 @@ All notable changes to Slashplayed are documented here. The format is based on
   and Settings > Controls > Right-click Button has a size slider, plus options to hide it or reset
   its position.
 
+- A game's Addons page can search and install from CurseForge, with your own CurseForge API key (kept in
+  the device's keychain), and install from a zip link or a zip file. CurseForge addons update with Update
+  All and automatic updates.
+
 ### Changed
 
-- Slashplayed Enhanced now builds on Slashplayed 1.11.0: games update on the device with no signing key
+- Slashplayed Enhanced now builds on Slashplayed 1.12.1: games update on the device with no signing key
   from the Mac, a game patch no longer reinstalls the app, and each game has an Addons page, an on-screen
   keyboard, copy and paste, a WoW account choice, and a region picker. The Enhanced touch controls, Settings
   layout, resolutions, and SPTouchBars are kept.
@@ -80,6 +84,44 @@ All notable changes to Slashplayed are documented here. The format is based on
 - Building from source works when the Rust toolchain path contains spaces.
 - slashplayed-companion no longer stops with "…helper's profile grants … which it shouldn't" on a paid team
   whose Slashplayed helper has the memory capabilities turned on, as Xcode's setup can leave it.
+
+## [1.12.1] - 2026-11-30
+
+### Fixed
+
+- On an iPhone whose mouse clicks don't come as touches, such as an iPhone Duo with AssistiveTouch's
+  Perform Touch Gestures off, left clicks reach the game again.
+  ([#121](https://github.com/paulstraw/slashplayed/issues/121))
+
+## [1.12.0] - 2026-11-29
+
+### Added
+
+- The iPhone 13 Pro and 13 Pro Max and the iPhone 14 and 14 Plus can run Slashplayed's Classic games.
+  Classic Era plays at 60 fps on an iPhone 13 Pro. ([#152](https://github.com/paulstraw/slashplayed/issues/152))
+
+### Changed
+
+- Retail and Forever are no longer offered on 6 GB devices (the iPhone 13 Pro through 15 Plus and the iPad
+  (A16)): they need more memory than these give one app and close as you enter the world, at any
+  setting. The Classic games run there.
+
+### Fixed
+
+- A right click from a mouse or trackpad reaches the game again on iPad and iPhone, so holding it to look
+  around works, instead of opening Copy and Paste. The two-finger hold still opens that menu.
+  ([#120](https://github.com/paulstraw/slashplayed/issues/120),
+  [#121](https://github.com/paulstraw/slashplayed/issues/121))
+- On the iPhone 14 Pro, 14 Pro Max, 15, and 15 Plus and the iPad (A16), the game closed as soon as it
+  started: their graphics chip can't read the compressed textures the game uses. Slashplayed now unpacks
+  those textures as they load. ([#152](https://github.com/paulstraw/slashplayed/issues/152))
+- On Windows and Linux, the companion no longer sets Slashplayed up on an iPhone or iPad that can't run it:
+  it stops at the device step and says why, as the Mac companion does, for Pair Only and
+  `slashplayed-cli --pair-again` too. ([#152](https://github.com/paulstraw/slashplayed/issues/152))
+- When Apple has a new Program License Agreement waiting for your developer account, the Mac companion's
+  setup now says so and sends you to developer.apple.com to accept it, instead of saying Xcode's license
+  isn't accepted. ([#119](https://github.com/paulstraw/slashplayed/issues/119))
+
 ## [1.11.0] - 2026-11-29
 
 ### Changed

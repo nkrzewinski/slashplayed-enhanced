@@ -1,11 +1,13 @@
 # How Slashplayed works
 
-Slashplayed runs the unmodified Mac World of Warcraft clients (Classic Era, TBC Anniversary, MoP Classic, and Retail) on M1-or-later iPads and the A17 Pro iPad mini (iPadOS; untested on M1 and the mini), iPhone 15 Pro and later (iOS), and Apple Vision Pro (visionOS). It's a
-compatibility layer: the client's own arm64 code runs natively on the device, and a set of shim
-libraries stands in for the macOS frameworks it expects (AppKit, CoreGraphics, Carbon, CoreAudio,
-Security, …), translating to UIKit, RemoteIO and friends. No game code is changed beyond Mach-O
-header and load-command edits made on the user's Mac (or on the device, when it updates a game
-itself), and no game files ship with Slashplayed.
+Slashplayed runs the unmodified Mac World of Warcraft clients on iPads with M1 or later, the iPad (A16),
+and the A17 Pro iPad mini (iPadOS), the iPhone 13 Pro, the iPhone 14, and later (iOS), and Apple Vision
+Pro (visionOS); the 6 GB ones (the iPhone 13 Pro through 15 Plus and the iPad (A16)) run the Classic games,
+not Retail or Forever (apps/client/devices.plist). It's a compatibility layer. The game's own arm64 code runs natively on the device, and a set of shim libraries
+stands in for the macOS frameworks it expects (AppKit, CoreGraphics, Carbon, CoreAudio, Security, and
+others), translating them to UIKit, RemoteIO, and friends. No game code is changed: the device loads
+Blizzard's arm64 client as it is, unsigned, with a loader of Slashplayed's own, and no game files ship
+with Slashplayed.
 
 This page is the map. The experiments behind each technique are in [research.md](research.md).
 

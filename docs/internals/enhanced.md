@@ -45,6 +45,10 @@ against `flavors.plist` by `FlavorTests`. Updates only touch the bundled files, 
 saved variables and the player's AddOns enable or disable choice alone. The addon manager (`spaddons.m`)
 counts SPTouchBars among Slashplayed's own, so it's never listed, installed over, or removed there.
 
+Enhanced adds two sources to the addon manager: CurseForge, searched and installed with the person's own
+API key (`spcurse.m`; the key is in the device's keychain and goes only to CurseForge), and a zip from a
+link or from Files. `CurseForgeTests` covers them.
+
 Earlier Enhanced builds downloaded Bagnon at a game's first start. Slashplayed's addon manager replaced
 that: Bagnon installs from a game's Addons page, as any addon does.
 
@@ -165,6 +169,8 @@ rebasing, so each merge only has the changes since the last one to reconcile.
      (`categoryContent`, `pageContent`, `Page`, and the drill's routes, which use `push`, not `scrollTo`).
    - **`spevent.m`**: Enhanced's key path (`sp_key_input`, for a screen button and a hardware key held at
      once) and its controls' ivars, set-up, and touch latch sit beside Slashplayed's input code.
+   - **The addon manager** (`spaddons.m`, `spaddonsscreen.swift`): Enhanced adds CurseForge (`spcurse.m`,
+     its own file) and zip links and files as sources beside Slashplayed's catalog and GitHub links.
    - **The side-by-side identifiers** above, `MARKETING_VERSION` (Slashplayed's), and
      `SUEnableAutomaticChecks` (off here: the feed is Slashplayed's).
    - **Docs**: Slashplayed's pages are taken as they are, and Enhanced's notes stay on this page.

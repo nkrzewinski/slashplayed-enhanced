@@ -21,6 +21,9 @@ targets:
       # bundle-resources.sh's client/flavors.plist.
       - path: ../client/flavors.plist
         buildPhase: resources
+      # Which iPhones and iPads run the client (Device.swift), the list apps/companion-rs reads too.
+      - path: ../client/devices.plist
+        buildPhase: resources
       # The app icon: the device app's Icon Composer icon (apps/client/build-icons.sh), one source for
       # both. actool compiles it into Assets.car and writes AppIcon.icns for macOS 15.
       - path: ../client/icons/AppIcon.icon
@@ -57,7 +60,7 @@ targets:
         # (the team, the bundle ID prefix, each device's install record) are apart from an upstream
         # companion's on the same Mac, and the two can keep different apps on one device.
         PRODUCT_BUNDLE_IDENTIFIER: com.strawdynamics.slashplayed.companion.enhanced
-        MARKETING_VERSION: "1.11.0"
+        MARKETING_VERSION: "1.12.1"
         CURRENT_PROJECT_VERSION: "1"
         # ../client/icons/AppIcon.icon (sources above).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -162,6 +165,8 @@ targets:
       - ../client/spguest.c
       - ../client/spguest_tlv.S
       - path: ../client/flavors.plist
+        buildPhase: resources
+      - path: ../client/devices.plist
         buildPhase: resources
     settings:
       base:
