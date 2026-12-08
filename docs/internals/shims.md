@@ -218,7 +218,10 @@ and scroll events and `NSTextInputClient`), with no event taps. `spevent.m`:
   never asks for the microphone. On an iPhone the input view's transform magnifies the box (2x, or less
   to fit its width) above the keyboard, and UIKit maps touches through it. The menu's Keyboard brings the
   keyboard up for the focused box, presses Return when none has focus (opening chat), and with no strip
-  (the login and character screens, where addons don't run) brings it up at the hold.
+  (the login and character screens, where addons don't run) brings it up at the hold. Since the menu is
+  out of sight there and a tap on a box brings nothing up (GitHub issue #158, an authenticator's code),
+  a Keyboard button sits in the game's top right until the strip first shows, while no keyboard is up
+  and none is connected; it opens the keyboard at the last touch on the game, or the game's middle.
 - **Mouselook.** The client hides the cursor, dissociates it from the mouse and reads drag deltas. The
   CoreGraphics shim's cursor calls go to the AppKit shim; while dissociated, deltas come from
   `GCMouse`'s raw movement and the position stays put. iPadOS honours pointer lock, so it's on by
@@ -393,7 +396,10 @@ that killed another process, not Slashplayed.
   the other buttons as a pointer touch whose mask can be stale, and `GCMouse` sees the left press late.
   So the left button comes from touches and the others from `GCMouse` (`spevent.m`).
 - **No pointer lock**, so AssistiveTouch's pointer keeps moving during mouselook; deltas still come
-  from `GCMouse`.
+  from `GCMouse`. Afterwards the cursor stays where it was and keeps its offset from the pointer,
+  moving with the pointer's movement and clamped to the window, so the offset closes at an edge; with
+  the pointer stopped at the screen's edge, `GCMouse`'s raw movement into it moves the cursor. A finger
+  ends the offset; the client's warp starts one, as a Mac's warp moves its pointer (`spevent.m`).
 - **2x by default.** At 1x (874x402 on a 16 Pro) the UI's text is unreadable, though the 3D world
   looks fine. So the backing scale defaults to 2, and the first time each game runs on an iPhone at 2x
   the launcher sets the game's own render scale to 50% in its `Config.wtf` (once, so a change in the

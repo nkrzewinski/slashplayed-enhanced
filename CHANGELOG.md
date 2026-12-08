@@ -56,7 +56,7 @@ All notable changes to Slashplayed are documented here. The format is based on
 
 ### Changed
 
-- Slashplayed Enhanced now builds on Slashplayed 1.12.1: games update on the device with no signing key
+- Slashplayed Enhanced now builds on Slashplayed 1.12.3: games update on the device with no signing key
   from the Mac, a game patch no longer reinstalls the app, and each game has an Addons page, an on-screen
   keyboard, copy and paste, a WoW account choice, and a region picker. The Enhanced touch controls, Settings
   layout, resolutions, and SPTouchBars are kept.
@@ -84,6 +84,22 @@ All notable changes to Slashplayed are documented here. The format is based on
 - Building from source works when the Rust toolchain path contains spaces.
 - slashplayed-companion no longer stops with "…helper's profile grants … which it shouldn't" on a paid team
   whose Slashplayed helper has the memory capabilities turned on, as Xcode's setup can leave it.
+## [1.12.3] - 2026-12-06
+
+### Fixed
+
+- On an iPhone, the cursor no longer jumps when you move the mouse after turning the camera: it moves on
+  from where it was, as on a Mac. Turn off AssistiveTouch's Perform Touch Gestures so its circle doesn't
+  show over the game; with it on, the circle is left apart from the cursor after a turn.
+  ([#161](https://github.com/paulstraw/slashplayed/issues/161))
+
+## [1.12.2] - 2026-12-06
+
+### Fixed
+
+- On an iPad or iPhone, the login and character screens show a keyboard button in the top right
+  corner, so an authenticator code or a character's name can be typed without finding the two-finger
+  menu. Tap the box, then the button. ([#158](https://github.com/paulstraw/slashplayed/issues/158))
 
 ## [1.12.1] - 2026-11-30
 

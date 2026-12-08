@@ -103,8 +103,8 @@ connection without switching away from the app.
 The first time, Slashplayed asks for your **Battle.net email and password**. It keeps them in the
 device's keychain (that device only, never synced) and signs the game in with them at every start.
 If your account has an authenticator, type its code on a hardware keyboard, or on an iPad or iPhone,
-the on-screen keyboard: hold two fingers still on the game for a moment, lift them, and tap
-**Keyboard**. To sign in with another
+the on-screen keyboard: tap the code's box, then the keyboard button in the top right corner. To sign
+in with another
 account, tap **Forget My Sign-In** in Settings on Slashplayed's start screen (the gear).
 
 If your Battle.net account has more than one WoW account (WoW1, WoW2, and so on), type the one to play in
@@ -266,7 +266,7 @@ update". If no update is out, the companion's **Report It…** opens a pre-fille
 - **The game's on-screen keyboard is on an iPad or iPhone only.** On a Vision Pro, chat and
   authenticator codes need a hardware keyboard.
   [Details](troubleshooting.md#the-on-screen-keyboard).
-- **A mouse on an iPhone needs AssistiveTouch** for its cursor.
+- **A mouse on an iPhone needs AssistiveTouch** for its cursor, with Perform Touch Gestures off.
   [Details](troubleshooting.md#no-cursor-with-a-mouse-on-an-iphone).
 - **No intro movie on a game's first launch.** On an empty device the intro never plays, so
   Slashplayed marks it seen; watch it from the game's Cinematics menu.

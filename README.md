@@ -116,7 +116,8 @@ In-game voice chat isn't supported on the device yet
 - A **Battle.net account** with an active World of Warcraft subscription. The game doesn't need to be
   installed on the Mac.
 - On a Vision Pro, a **hardware keyboard** for typing in the game, which has no on-screen keyboard
-  there (an iPad or iPhone has one). On an iPhone, a mouse needs AssistiveTouch on.
+  there (an iPad or iPhone has one). On an iPhone, a mouse needs AssistiveTouch on, with its Perform Touch
+  Gestures off.
 - **[LocalDevVPN](https://apps.apple.com/app/id6755608044)**, free on the App Store, turned on when
   the game starts.
 - **Free space** on the device:
@@ -147,8 +148,8 @@ In-game voice chat isn't supported on the device yet
    touch bars. Other addons, Bagnon included, install from each game's **Addons** page in Slashplayed's
    Settings.
 4. Sign in using the normal Slashplayed flow, then play from the device. Type game text on a hardware
-   keyboard or the on-screen keyboard (hold two fingers still on the game for a moment, lift them, and
-   tap **Keyboard**). [The guide](docs/guide.md) covers setup and day-to-day use.
+   keyboard or the on-screen keyboard (on the login and character screens, tap the box, then the
+   keyboard button in the top right corner; in game, it comes up when you tap a text box). [The guide](docs/guide.md) covers setup and day-to-day use.
 
 Until an Enhanced update channel exists, rebuild from this fork to receive its changes. The inherited
 companion updater points to upstream Slashplayed; installing an upstream companion update replaces
